@@ -65,7 +65,11 @@ export function stepRound(r, dt, c = CFG) {
 // ------------------------------------------------------------------ what the screen may show of one side
 // The cups are covered until both have finished: `revealed` false means no cup level, no ml and no spill.
 // The bottle drains in plain sight (players judge their pour by how far it drops). r may be null (no round).
-export function shownSide(r, m, i, revealed) {
+// `hidden` (the computer's side until the reveal; Tim 2026-12-16: "we shouldn't even be able to see how much
+// water the computer puts in. it should be a 100% blind reveal by the end"): its bottle stays as it was at
+// the round's start, it never tips, and it never shows "Done", so nothing tells how much or how long it poured.
+export function shownSide(r, m, i, revealed, hidden = false) {
+  if (hidden) return { bottle: m.bottles[i], tipped: false, rate: 0, done: false, cup: null };
   const s = r ? r.sides[i] : null;
   return {
     bottle: s ? s.bottle : m.bottles[i],

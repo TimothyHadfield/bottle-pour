@@ -73,14 +73,18 @@ function startRound() {
 function advance(now) {
   const R = RUN, r = R.r;
   R.acc += Math.max(0, Math.min(1, (now - R.last) / 1000)); R.last = Math.max(R.last, now);   // a long stall (tab away) is not counted
-  while (R.acc >= CFG.dt && !r.over) {
-    for (let i = 0; i < 2; i++) if (R.bots[i]) {
-      const a = R.bots[i].tick(seen(r, G.m, i));
-      if (a === "press") press(r.sides[i]); else if (a === "release") release(r.sides[i]);
-    }
-    stepRound(r, CFG.dt);
-    R.acc -= CFG.dt;
+  while (R.acc >= CFG.dt && !r.over) { stepOnce(); R.acc -= CFG.dt; }
+  // Once every person is done, the computer's pour is played out at once: it pours blind (it never sees
+  // the other side), so this gives the same pour, and waiting for it would tell you it is still pouring.
+  if (!r.over && r.sides.every((s, i) => isCpu(i) || s.st === "done")) while (!r.over) stepOnce();
+}
+function stepOnce() {
+  const R = RUN, r = R.r;
+  for (let i = 0; i < 2; i++) if (R.bots[i]) {
+    const a = R.bots[i].tick(seen(r, G.m, i));
+    if (a === "press") press(r.sides[i]); else if (a === "release") release(r.sides[i]);
   }
+  stepRound(r, CFG.dt);
 }
 function frame(now) {
   if (!RUN || !G || G.phase !== "live") return;
@@ -88,7 +92,7 @@ function frame(now) {
   now = performance.now(); advance(now);
   for (let i = 0; i < 2; i++) {
     const s = r.sides[i];
-    if (s.rate > 0 && now - R.snd[i] > 120) { R.snd[i] = now; FX && FX.play("pour", { pan: i ? 0.6 : -0.6, vol: 0.4 + 0.6 * s.rate / CFG.rmax }); }
+    if (s.rate > 0 && !isCpu(i) && now - R.snd[i] > 120) { R.snd[i] = now; FX && FX.play("pour", { pan: i ? 0.6 : -0.6, vol: 0.4 + 0.6 * s.rate / CFG.rmax }); }
   }
   drawScenes(); drawPhase(); drawDone();
   if (r.over) finishRound(); else R.raf = requestAnimationFrame(frame);
@@ -253,7 +257,7 @@ const covered = () => G.phase === "count" || G.phase === "live" || (G.phase === 
 function drawScenes() {
   const r = RUN && RUN.r, open = revealed() && !covered();       // nothing of a cup (not even a puddle) until the covers lift
   for (let i = 0; i < 2; i++) {
-    const v = shownSide(r, G.m, i, open);
+    const v = shownSide(r, G.m, i, open, isCpu(i) && !open);
     if (open && !v.cup && G.last) v.cup = { ml: G.last.ml[i], spilled: G.last.spilled[i] };   // after a reload
     if (open && G.phase === "reveal" && v.cup) { const s = fillShown(i); if (s != null) v.cup = { ml: s, spilled: v.cup.spilled && s >= CFG.cap }; }
     drawScene(i, v);
@@ -281,7 +285,7 @@ function resHTML(i) {
     const s = fillShown(i);
     return G.last.spilled[i] && s >= CFG.cap ? "Spilled!" : ml(s);
   }
-  if ((G.phase === "live" || G.phase === "reveal") && RUN) return shownSide(RUN.r, G.m, i, false).done ? DONE : "";
+  if ((G.phase === "live" || G.phase === "reveal") && RUN) return shownSide(RUN.r, G.m, i, false, isCpu(i)).done ? DONE : "";
   if (!(G.phase === "result" || G.phase === "over") || !G.last) return "";
   const plus = G.last.w === i ? `<span class="plus">+1</span>` : "";
   const best = G.best === i ? `<span class="best">Best pour!</span>` : "";

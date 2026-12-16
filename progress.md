@@ -3,6 +3,13 @@
 ## START HERE
 Built 2026-12-16 by one builder from the manager's brief (`Code Projects/manager-data/briefs/pour-game-brief-2026-12-16.md`). **Build 5** (Settings shows "Build 5"): polish pass (brief `manager-data/briefs/minigames-polish-brief-2026-12-16.md`, review `docs/review-2026-12-16.md`) on top of build 4 (hidden cups + 900 ml bottle).
 
+## Build 6 (2026-12-16): computer's pour 100% blind
+Tim (verbatim): "with the bottle pour game, we shouldn't even be able to see how much water the computer puts in. it should be a 100% blind reveal by the end."
+- Vs computer, until the covers lift: the computer's bottle stays at the round's start level, never tips, no stream, no pour sound, no "Done ✓" (`shownSide(..., hidden)` in pour.mjs; `isCpu(i) && !open` in app.mjs).
+- Once every person is done, the computer's pour is played out at once (`advance` → `stepOnce` loop): it pours blind, so same result, and you can't tell it's still pouring. Round ends ~0.1–0.5 s after your dribble.
+- 2 players on one phone unchanged (each player must see their own bottle drain; can't hide one side from one person). Flag for Tim.
+- Checked: `npm test` 20/20 (new hidden-side test failed on build-5 pour.mjs); headless WebKit 393 + 1440, 2 rounds vs Hard each: computer bottle level/tilt/stream/"Done" constant mid-round, round ends < 0.5 s after let-go, new level shown after reveal, no page errors (26/26, script in session scratchpad `pour-blind.mjs`). No rule/physics change, arena not rerun.
+
 ## Build 5 (2026-12-16, polish pass; no rule or physics change, arena not rerun)
 - **Fill-up reveal**: covers lift at 0.45 s, then both cups fill at the same speed for 0.9 s with the ml counting up (`fillShown`); the smaller stops first; a spill overflows and splashes as it passes the brim. Result at 1.5 s (`SHOW_AT`). Nothing of a cup (also no puddle) is drawn while covered.
 - **How close** in the top line: "Point to Ana · by 23 ml", "Photo finish! Ana by 3 ml" (≤ 5 ml), "Dead level: no point", "Point to Ana · spill" (`marginOf` in pour.mjs).

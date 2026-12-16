@@ -155,6 +155,16 @@ test("while pouring, the screen shows no cup level, ml or spill; the bottles dra
     assert.ok(v.cup && Math.abs(v.cup.ml - pouredNow[i]) < 1e-9, "revealed: the cup shows its ml");
   }
 });
+test("the computer's side is 100% blind until the reveal: same view whatever it poured, pouring or not", () => {
+  const { m, r } = midRound();
+  const fresh = newRound(m);                                   // the same round before anyone pressed
+  for (let i = 0; i < 2; i++) {
+    const a = Pour.shownSide(r, m, i, false, true), b = Pour.shownSide(fresh, m, i, false, true);
+    assert.deepEqual(a, b, "hidden side " + i + " shows the same mid-pour as before the pour");
+    assert.equal(a.bottle, m.bottles[i], "bottle stays at the round's start");
+    assert.equal(a.tipped, false); assert.equal(a.done, false); assert.equal(a.cup, null);
+  }
+});
 test("the computer can't see either cup mid-round, only its own bottle and past reveals", () => {
   const { m, r } = midRound();
   for (let i = 0; i < 2; i++) {
