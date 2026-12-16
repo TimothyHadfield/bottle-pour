@@ -69,7 +69,7 @@ function startRound() {
 function frame(now) {
   if (!RUN || !G || G.phase !== "live") return;
   const R = RUN, r = R.r;
-  R.acc += Math.min(0.1, (now - R.last) / 1000); R.last = now;
+  R.acc += Math.max(0, Math.min(0.25, (now - R.last) / 1000)); R.last = now;      // a long stall (tab away) is not counted
   while (R.acc >= CFG.dt && !r.over) {
     for (let i = 0; i < 2; i++) if (R.bots[i]) {
       const a = R.bots[i].tick(seen(r, G.m, i));
@@ -117,7 +117,7 @@ function setHeld(i, on) {
 // viewBox 0 0 200 320. Cup inside: top y 200 (80 wide), bottom y 300 (64 wide), centred on x 145.
 // The bottle turns about (85, 95); poured, its mouth sits at (142, 125) over the cup.
 const CUP = { top: 200, bot: 300, wt: 80, wb: 64, cx: 145 };
-const PIV = "85px 95px", ANG_POUR = 118, ANG_REST = 32, MOUTH = { x: 144, y: 121 };
+const PIV = "85px 95px", ANG_POUR = 118, ANG_REST = 32, MOUTH = { x: 144, y: 118 };
 const BOTTLE_PATH = "M54,160 Q48,160 48,152 L48,70 Q48,58 60,52 L64,48 L64,30 L76,30 L76,48 L80,52 Q92,58 92,70 L92,152 Q92,160 86,160 Z";
 function cupLevel(f) {                                       // water height for a share of the cup (by area)
   const H = CUP.bot - CUP.top, a = (CUP.wt - CUP.wb) / (2 * H), full = CUP.wb * H + a * H * H;
@@ -194,7 +194,7 @@ function resHTML(i) {
 }
 // the pads are built once per game and then only updated, so a finger held on one is never cut off
 function padHTML(i) {
-  const cpu = isCpu(i), nm = cpu ? `Computer · ${LEVEL_NAME[G.level]}` : G.names[i];
+  const cpu = isCpu(i), nm = cpu ? "Computer" : G.names[i];
   return `<div class="pad p${i}${cpu ? " cpu" : ""}" data-side="${i}" ${cpu ? "" : `role="button" aria-label="Hold to pour, ${esc(nm)}"`}>
     <div class="who"><span class="nm">${esc(nm)}</span><span class="pips">${Array.from({ length: CFG.win }, () => "<i></i>").join("")}</span></div>
     <div class="bml"></div>
@@ -276,12 +276,12 @@ function openResults() {
 }
 function renderOdds() {
   const S = STRENGTH;
-  const row = (name, r, a, b) => `<tr><td>${name}</td><td>${a ? `<b>${pct(r.aWins)}</b>` : ""}</td><td>${pct(r.draws)}</td><td>${r.avgRounds.toFixed(1)}</td><td>${r.p10}–${r.p90}</td><td>${pct(r.dryEnds)}</td></tr>`;
+  const row = (name, r, a) => `<tr><td>${name}</td><td>${a ? `<b>${pct(r.aWins)}</b>` : ""}</td><td>${pct(r.draws)}</td><td>${r.avgRounds.toFixed(1)} <span class="muted">(${r.p10}–${r.p90})</span></td><td>${pct(r.dryEnds)}</td></tr>`;
   const lv = S ? `<div class="panel"><span class="label">Computer levels · ${S.games.toLocaleString()} games each</span>
-      <table class="nums"><thead><tr><th>Game</th><th>First wins</th><th>Draws</th><th>Rounds</th><th>Most games</th><th>Bottles ran dry</th></tr></thead><tbody>
+      <table class="nums"><thead><tr><th>Game</th><th>Hard wins</th><th>Draws</th><th>Rounds</th><th>Ran dry</th></tr></thead><tbody>
       ${row("Hard vs Easy", S.hardVsEasy, true)}${row("Hard vs Hard", S.hardVsHard, false)}${row("Easy vs Easy", S.easyVsEasy, false)}
       </tbody></table>
-      <span class="muted small">Spills per pour: Easy ${pct(S.hardVsEasy.spillRate.easy)}, Hard ${pct(S.hardVsEasy.spillRate.hard)}. "Most games" is the middle 80% of game lengths. Measured ${esc(S.date)} by computer against computer with the page's own physics.</span></div>` : '<div class="panel"><span class="muted">The computers are being measured.</span></div>';
+      <span class="muted small">Spills per pour: Easy ${pct(S.hardVsEasy.spillRate.easy)}, Hard ${pct(S.hardVsEasy.spillRate.hard)}. Rounds: average (most games). Ran dry: both bottles emptied before anyone had ${CFG.win}. Measured ${esc(S.date)} by computer against computer with the page's own physics.</span></div>` : '<div class="panel"><span class="muted">The computers are being measured.</span></div>';
   $("#v-odds").innerHTML = `<div class="page">
     <div class="odds-grid">${lv}
     <div class="panel"><span class="label">How it pours</span>
@@ -400,7 +400,7 @@ function boot() {
   if (saved && saved.m && saved.m.v === 1 && Array.isArray(saved.m.bottles) && Array.isArray(saved.names)) G = saved;
   else store.del("pour:game");
   setTab("play");
-  if (window.PWA) PWA.safeToReload = () => !(G && (G.phase === "count" || G.phase === "live")) && !$(".sheet-back") && !(document.activeElement && document.activeElement.closest && document.activeElement.closest("input"));
+  if (window.PWA) PWA.safeToReload = () => (!G || G.m.over) && !$(".sheet-back") && !(document.activeElement && document.activeElement.closest && document.activeElement.closest("input"));
   window.PourApp = { get G() { return G; }, get RUN() { return RUN; }, settings, setHeld };
 }
 boot();

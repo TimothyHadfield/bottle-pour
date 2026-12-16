@@ -1,0 +1,10 @@
+{
+  "repo": "bottle-pour",
+  "ready": "!!(window.PourApp && document.querySelector('#v-play [data-act=play], #v-play .game'))",
+  "play": [
+    "(async () => { const w = (ms) => new Promise((r) => setTimeout(r, ms)), q = (s) => document.querySelector(s), A = window.PourApp; A.settings.mode = 'cpu'; A.settings.level = 'hard'; if (!A.G) { q('#v-play [data-act=play]').click(); await w(100); } window.__n = A.G.m.hist.length; q('[data-act=go]').click(); for (let i = 0; i < 100 && A.G.phase !== 'live'; i++) await w(50); A.setHeld(0, true); await w(1200); A.setHeld(0, false); })()"
+  ],
+  "played": "(() => { const A = window.PourApp; return !!(A.G && A.G.m.hist.length >= window.__n + 1 && A.G.last && A.G.last.ml[1] > 0); })()",
+  "safe": "(() => { document.querySelector('#tabs [data-tab=settings]').click(); const b = document.querySelector('#v-settings [data-act=quit]'); if (b) b.click(); })()",
+  "debug": "JSON.stringify((() => { const A = window.PourApp; return A.G ? { phase: A.G.phase, hist: A.G.m.hist.length, before: window.__n, last: A.G.last } : null; })())"
+}
