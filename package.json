@@ -1,0 +1,1 @@
+{ "name": "bottle-pour", "private": true, "type": "module", "scripts": { "test": "node --test tests/pour.test.mjs", "arena": "node tests/arena.mjs 4000 --write", "mutation": "node tools/mutation-check.mjs", "pwa": "node tools/pwa-check.mjs" } }

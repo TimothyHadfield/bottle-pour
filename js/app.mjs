@@ -1,0 +1,406 @@
+// Bottle Pour: the page. Setup, the two-sided table, the computer, results, odds, settings.
+import { CFG, EMPTY, newMatch, newRound, stepRound, press, release, endRound, scoreOf, dribbleOf } from "./pour.mjs";
+import { makeBot, seen, LEVELS, LEVEL_NAME } from "./bots.mjs";
+import { STRENGTH } from "./strength-data.mjs";
+
+const FX = window.FX;
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const BUILD = (document.querySelector("script[data-version]") || { dataset: {} }).dataset.version || "0";
+const ml = (v) => Math.round(v).toLocaleString() + " ml";
+const pct = (x) => (x == null ? "" : (x * 100).toFixed(1) + "%");
+
+// ------------------------------------------------------------------ storage (always try/catch)
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } },
+};
+const SET_DEF = { mode: "two", level: "easy", names: ["", ""], buzz: true };
+const settings = Object.assign({}, SET_DEF, store.get("pour:settings", {}));
+if (!["two", "cpu"].includes(settings.mode)) settings.mode = "two";
+if (!LEVEL_NAME[settings.level]) settings.level = "easy";
+if (!Array.isArray(settings.names)) settings.names = ["", ""];
+const saveSettings = () => store.set("pour:settings", settings);
+const buzz = (p) => { if (settings.buzz && navigator.vibrate) try { navigator.vibrate(p); } catch (e) { /* not supported */ } };
+
+if (FX && FX.define) FX.define("pour", (k) => {
+  k.noise({ f: k.rnd(550, 800), f2: k.rnd(400, 600), q: 1.4, dur: 0.16, a: 0.03, vol: 0.32 });
+  for (let i = 0; i < 2; i++) { const f = k.rnd(450, 800); k.tone({ f, f2: f * k.rnd(1.4, 1.9), dur: 0.05, vol: 0.05, at: k.rnd(0, 0.1) }); }
+}, "moves");
+
+// ------------------------------------------------------------------ game holder
+// G: { gid, mode, level, names, m (match), phase: ready | count | live | result | over }
+// RUN: the round being played (not saved: a reload mid-round replays that round with the same bottles)
+let G = null, RUN = null, tab = "play", gen = 0;
+const isCpu = (i) => !!G && G.mode === "cpu" && i === 1;
+function saveGame() { if (G) store.set("pour:game", { ...G, phase: G.phase === "count" || G.phase === "live" ? "ready" : G.phase }); }
+
+function startGame() {
+  gen++; stopLoop(); RUN = null;
+  const cpu = settings.mode === "cpu";
+  const names = cpu ? ["You", "Computer"] : [0, 1].map((i) => (settings.names[i] || "").trim() || "Player " + (i + 1));
+  G = { gid: Date.now(), mode: settings.mode, level: settings.level, names, m: newMatch(), phase: "ready" };
+  saveGame(); renderPlay();
+}
+function quitGame() { gen++; stopLoop(); RUN = null; G = null; store.del("pour:game"); closeSheet(); setTab("play"); }
+
+// ------------------------------------------------------------------ a round: countdown, live loop, result
+const held = [false, false];
+function startRound() {
+  if (!G || G.m.over || G.phase === "count" || G.phase === "live") return;
+  const my = ++gen;
+  RUN = { r: newRound(G.m), bots: [0, 1].map((i) => (isCpu(i) ? makeBot(G.level) : null)), acc: 0, last: 0, raf: 0, snd: [0, 0], spillSeen: [false, false] };
+  RUN.bots.forEach((b) => b && b.round());
+  G.phase = "count"; renderGame();
+  let n = 3;
+  const tick = () => {
+    if (my !== gen) return;
+    if (n > 0) { bigMsg(String(n)); FX && FX.play("tick"); n--; setTimeout(tick, 750); return; }
+    bigMsg("Pour!", "go"); FX && FX.play("turn"); buzz(25);
+    G.phase = "live";
+    for (let i = 0; i < 2; i++) if (held[i] && !isCpu(i)) press(RUN.r.sides[i]);
+    renderGame();
+    RUN.last = performance.now(); RUN.raf = requestAnimationFrame(frame);
+    setTimeout(() => { if (my === gen) bigMsg(""); }, 650);
+  };
+  tick();
+}
+function frame(now) {
+  if (!RUN || !G || G.phase !== "live") return;
+  const R = RUN, r = R.r;
+  R.acc += Math.min(0.1, (now - R.last) / 1000); R.last = now;
+  while (R.acc >= CFG.dt && !r.over) {
+    for (let i = 0; i < 2; i++) if (R.bots[i]) {
+      const a = R.bots[i].tick(seen(r, G.m, i));
+      if (a === "press") press(r.sides[i]); else if (a === "release") release(r.sides[i]);
+    }
+    stepRound(r, CFG.dt);
+    R.acc -= CFG.dt;
+  }
+  for (let i = 0; i < 2; i++) {
+    const s = r.sides[i];
+    if (s.rate > 0 && now - R.snd[i] > 120) { R.snd[i] = now; FX && FX.play("pour", { pan: i ? 0.6 : -0.6, vol: 0.4 + 0.6 * s.rate / CFG.rmax }); }
+    if (s.spilled && !R.spillSeen[i]) { R.spillSeen[i] = true; FX && FX.play("splash", { pan: i ? 0.6 : -0.6 }); if (!isCpu(i)) buzz([30, 40, 30]); }
+  }
+  drawScenes(); drawPhase();
+  if (r.over) finishRound(); else R.raf = requestAnimationFrame(frame);
+}
+function stopLoop() { if (RUN && RUN.raf) cancelAnimationFrame(RUN.raf); }
+function finishRound() {
+  const r = RUN.r, m = G.m;
+  const w = endRound(m, r);
+  G.phase = m.over ? "over" : "result";
+  G.last = { ml: r.sides.map((s) => s.poured), spilled: r.sides.map((s) => s.spilled), w };
+  saveGame();
+  if (w >= 0) { FX && FX.play("coins", { pan: w ? 0.5 : -0.5 }); buzz(60); } else FX && FX.play("miss");
+  renderGame();
+  if (m.over) {
+    const my = gen;
+    setTimeout(() => {
+      if (my !== gen || !G || !G.m.over) return;
+      const iWon = G.mode === "cpu" ? m.winner === 0 : m.winner >= 0;
+      FX && FX.play(iWon ? "win" : "lose"); FX && FX.celebrate && FX.celebrate({ kind: iWon ? "win" : "lose" });
+      openResults();
+    }, 900);
+  }
+}
+function setHeld(i, on) {
+  if (held[i] === on || isCpu(i)) return;
+  held[i] = on;
+  const pad = $(`.pad[data-side="${i}"]`); if (pad) pad.classList.toggle("held", on);
+  if (!RUN || !G || G.phase !== "live") return;
+  if (on) { if (press(RUN.r.sides[i])) FX && FX.unlock && FX.unlock(); } else release(RUN.r.sides[i]);
+}
+
+// ------------------------------------------------------------------ drawing one side (cup and bottle)
+// viewBox 0 0 200 320. Cup inside: top y 200 (80 wide), bottom y 300 (64 wide), centred on x 145.
+// The bottle turns about (85, 95); poured, its mouth sits at (142, 125) over the cup.
+const CUP = { top: 200, bot: 300, wt: 80, wb: 64, cx: 145 };
+const PIV = "85px 95px", ANG_POUR = 118, ANG_REST = 32, MOUTH = { x: 144, y: 121 };
+const BOTTLE_PATH = "M54,160 Q48,160 48,152 L48,70 Q48,58 60,52 L64,48 L64,30 L76,30 L76,48 L80,52 Q92,58 92,70 L92,152 Q92,160 86,160 Z";
+function cupLevel(f) {                                       // water height for a share of the cup (by area)
+  const H = CUP.bot - CUP.top, a = (CUP.wt - CUP.wb) / (2 * H), full = CUP.wb * H + a * H * H;
+  return f <= 0 ? 0 : (-CUP.wb + Math.sqrt(CUP.wb * CUP.wb + 4 * a * f * full)) / (2 * a);
+}
+const halfW = (y) => (CUP.wb + (CUP.wt - CUP.wb) * (CUP.bot - y) / (CUP.bot - CUP.top)) / 2;
+function sceneSVG(i) {
+  return `<svg class="scene" viewBox="16 18 184 294" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+    <defs><clipPath id="bc${i}"><path d="${BOTTLE_PATH}"/></clipPath></defs>
+    <line class="table-line" x1="92" y1="303" x2="198" y2="303"/>
+    <ellipse class="spillw" data-k="puddle" cx="145" cy="304" rx="0" ry="4"/>
+    <rect class="stream" data-k="stream" x="${MOUTH.x - 2}" y="${MOUTH.y}" width="4" height="0" rx="2"/>
+    <polygon class="cupwater" data-k="cw" points=""/>
+    <polygon class="spillw" data-k="dl" points="103,199 107,199 114,301 108,302" opacity="0"/>
+    <polygon class="spillw" data-k="dr" points="187,199 183,199 176,301 182,302" opacity="0"/>
+    <path class="glass" d="M${CUP.cx - CUP.wt / 2 - 2},${CUP.top - 2} L${CUP.cx + CUP.wt / 2 + 2},${CUP.top - 2} L${CUP.cx + CUP.wb / 2 + 1},${CUP.bot + 1} L${CUP.cx - CUP.wb / 2 - 1},${CUP.bot + 1} Z"/>
+    <g class="bottle-g" data-k="bottle" style="transform-origin:${PIV};transform:rotate(${ANG_REST}deg)">
+      <rect class="water" data-k="bw" x="44" y="30" width="52" height="0" clip-path="url(#bc${i})"/>
+      <path class="glass" d="${BOTTLE_PATH}"/>
+      <rect class="cap" x="62" y="27" width="16" height="5" rx="1.5"/>
+    </g>
+  </svg>`;
+}
+function drawScene(i, s, bottleNow) {
+  const svg = $(`.pad[data-side="${i}"] svg.scene`); if (!svg) return;
+  const k = (n) => svg.querySelector(`[data-k="${n}"]`);
+  const pouring = s && (s.st === "pour" || s.st === "drip");
+  const poured = s ? s.poured : 0, spilled = !!(s && s.spilled);
+  const f = Math.min(1, poured / CFG.cap);
+  // bottle: tipped while pouring (water at the mouth end), upright-ish at rest (water at the bottom)
+  const g = k("bottle"); g.style.transform = `rotate(${pouring ? ANG_POUR : ANG_REST}deg)`;
+  const bf = Math.max(0, Math.min(1, bottleNow / CFG.bottle)), bw = k("bw");
+  bw.setAttribute("height", (130 * bf).toFixed(1));
+  bw.setAttribute("y", (pouring ? 30 : 160 - 130 * bf).toFixed(1));
+  // cup water
+  const h = cupLevel(f), y = CUP.bot - h, cw = k("cw");
+  if (h > 0.2) cw.setAttribute("points", `${CUP.cx - halfW(y)},${y} ${CUP.cx + halfW(y)},${y} ${CUP.cx + CUP.wb / 2},${CUP.bot} ${CUP.cx - CUP.wb / 2},${CUP.bot}`);
+  else cw.setAttribute("points", "");
+  // stream from the mouth to the water
+  const st = k("stream"), w = s && s.rate > 0 ? 1.5 + 4.5 * s.rate / CFG.rmax : 0;
+  st.setAttribute("width", w.toFixed(2)); st.setAttribute("x", (MOUTH.x - w / 2).toFixed(2));
+  st.setAttribute("height", w > 0 ? Math.max(0, y - MOUTH.y).toFixed(1) : "0");
+  // spill: water down the outside and a puddle
+  const over = spilled ? Math.min(1, (poured - CFG.cap) / 40 + 0.35) : 0;
+  k("dl").setAttribute("opacity", over.toFixed(2)); k("dr").setAttribute("opacity", over.toFixed(2));
+  k("puddle").setAttribute("rx", (spilled ? 30 + 40 * Math.min(1, (poured - CFG.cap) / 120) : 0).toFixed(1));
+}
+function drawScenes() {
+  const r = RUN && RUN.r;
+  for (let i = 0; i < 2; i++) {
+    let s = r ? r.sides[i] : null, b = G.m.bottles[i];
+    if (s) b = s.bottle;
+    else if ((G.phase === "result" || G.phase === "over") && G.last) s = { poured: G.last.ml[i], spilled: G.last.spilled[i], rate: 0, st: "done" };
+    drawScene(i, s, b);
+  }
+}
+
+// ------------------------------------------------------------------ the table
+function phaseText() {
+  const m = G.m, nm = G.names;
+  if (G.phase === "ready") return m.hist.length ? "Cups emptied" : "First to " + CFG.win;
+  if (G.phase === "count") return "Get ready";
+  if (G.phase === "live") { const left = Math.max(0, Math.ceil(CFG.limit - RUN.r.t)); return `Pour! ${left} s`; }
+  const w = G.last ? G.last.w : -1;
+  if (G.phase === "over") return m.winner < 0 ? "Draw" : (G.mode === "cpu" && m.winner === 0 ? "You win!" : nm[m.winner] + " wins!");
+  if (w < 0) return G.last && G.last.spilled.every(Boolean) ? "Both spilled: no point" : "No point";
+  return "Point to " + (G.mode === "cpu" && w === 0 ? "you" : nm[w]);
+}
+function drawPhase() { const p = $(".phase"); if (p) p.textContent = phaseText(); }
+function resHTML(i) {
+  if (!(G.phase === "result" || G.phase === "over") || !G.last) return "";
+  const plus = G.last.w === i ? `<span class="plus">+1</span>` : "";
+  return G.last.spilled[i] ? `Spilled!${plus}` : `${ml(G.last.ml[i])}${plus}`;
+}
+// the pads are built once per game and then only updated, so a finger held on one is never cut off
+function padHTML(i) {
+  const cpu = isCpu(i), nm = cpu ? `Computer · ${LEVEL_NAME[G.level]}` : G.names[i];
+  return `<div class="pad p${i}${cpu ? " cpu" : ""}" data-side="${i}" ${cpu ? "" : `role="button" aria-label="Hold to pour, ${esc(nm)}"`}>
+    <div class="who"><span class="nm">${esc(nm)}</span><span class="pips">${Array.from({ length: CFG.win }, () => "<i></i>").join("")}</span></div>
+    <div class="bml"></div>
+    ${sceneSVG(i)}
+    <div class="res"></div>
+    ${cpu ? "" : `<div class="hint">Hold to pour<kbd>${i ? "L" : "A"}</kbd></div>`}
+  </div>`;
+}
+function updatePad(i) {
+  const pad = $(`.pad[data-side="${i}"]`); if (!pad) return;
+  const m = G.m, cpu = isCpu(i), pts = m.points[i], done = G.phase === "result" || G.phase === "over";
+  pad.classList.toggle("held", held[i] && !cpu);
+  pad.classList.toggle("won", done && !!G.last && G.last.w === i);
+  pad.querySelectorAll(".pips i").forEach((el, k) => el.classList.toggle("on", k < pts));
+  pad.querySelector(".pips").setAttribute("aria-label", pts + " points");
+  pad.querySelector(".bml").textContent = "Bottle " + (m.bottles[i] <= EMPTY ? "empty" : ml(m.bottles[i]));
+  const res = pad.querySelector(".res");
+  res.innerHTML = resHTML(i); res.classList.toggle("spill", done && !!G.last && G.last.spilled[i]);
+  const hint = pad.querySelector(".hint"); if (hint) hint.hidden = !(G.phase === "ready" || G.phase === "count");
+}
+function actionsHTML() {
+  const m = G.m;
+  if (G.phase === "ready") return `<button class="btn big warm" data-act="go">Start round ${m.round}<span class="sub">3-2-1, then hold your side</span></button>`;
+  if (G.phase === "count" || G.phase === "live") return `<div class="wait">Hold to pour · let go to stop</div>`;
+  if (G.phase === "result") return `<button class="btn big warm" data-act="go">Next round<span class="sub">round ${m.round}</span></button>`;
+  return `<button class="btn big" data-act="results">Results</button><button class="btn big warm" data-act="again">New game</button>`;
+}
+function renderGame() {
+  const v = $("#v-play"); if (!G) return renderSetup();
+  const game = $(".game", v);
+  if (!game || game.dataset.gid !== String(G.gid)) {
+    v.innerHTML = `<div class="game" data-gid="${G.gid}">
+      <div class="topbar"><span class="rnd">Round<b></b></span><span class="phase"></span><button class="q" data-act="rules" aria-label="Rules">?</button></div>
+      <div class="field">${padHTML(0)}${padHTML(1)}<div class="big-msg" id="bigMsg"></div></div>
+      <div class="actions"></div>
+    </div>`;
+  }
+  $(".rnd b", v).textContent = G.phase === "result" || G.phase === "over" ? G.m.hist.length : G.m.round;
+  drawPhase();
+  updatePad(0); updatePad(1);
+  $(".actions", v).innerHTML = actionsHTML();
+  drawScenes();
+}
+function bigMsg(t, cls) { const b = $("#bigMsg"); if (b) b.innerHTML = t ? `<span class="${cls || ""}">${esc(t)}</span>` : ""; }
+
+// ------------------------------------------------------------------ setup screen
+function renderSetup() {
+  const v = $("#v-play"), cpu = settings.mode === "cpu";
+  v.innerHTML = `<div class="setup">
+    <div class="hero"><img src="icon.svg" alt=""><h1>Bottle Pour</h1></div>
+    <div class="lbl-row"><span class="label">Play</span><button class="q" data-act="rules" aria-label="Rules">?</button></div>
+    <div class="seg"><button data-mode="two" aria-pressed="${!cpu}">2 players</button><button data-mode="cpu" aria-pressed="${cpu}">Vs computer</button></div>
+    ${cpu ? `<div class="lbl-row"><span class="label">Computer</span><button class="q" data-pop="${esc(levelBlurb())}" aria-label="How strong is it?">?</button></div>
+    <div class="seg">${LEVELS.map((l) => `<button data-level="${l.id}" aria-pressed="${settings.level === l.id}">${l.name}</button>`).join("")}</div>`
+    : `<div class="names">${[0, 1].map((i) => `<input class="txt" data-name="${i}" maxlength="12" placeholder="Player ${i + 1}" value="${esc(settings.names[i] || "")}" aria-label="Name of player ${i + 1}">`).join("")}</div>`}
+    <div class="starts"><button class="btn big warm" data-act="play">Play<span class="sub">${cpu ? "you on the left" : "phone flat between you"}</span></button></div>
+    <div class="links"><button class="btn small ghost" data-act="rules">Rules</button><a class="btn small ghost" href="../">All games</a></div>
+  </div>`;
+}
+function levelBlurb() {
+  const how = "Easy aims for a random amount and judges the after-pour badly. Hard watches your cup, waits for you to start, keeps water for later rounds. Both see only what you see.";
+  const m = STRENGTH && STRENGTH.hardVsEasy;
+  return m ? `${how} Measured over ${STRENGTH.games.toLocaleString()} games: Hard beats Easy ${pct(m.aWins)} of the time.` : how;
+}
+function renderPlay() { if (G) renderGame(); else renderSetup(); }
+
+// ------------------------------------------------------------------ results, odds, settings
+function openResults() {
+  if (!G) return;
+  const m = G.m, nm = G.names;
+  const title = m.winner < 0 ? "Draw" : G.mode === "cpu" ? (m.winner === 0 ? "You win!" : "The computer wins") : nm[m.winner] + " wins!";
+  const why = Math.max(...m.points) >= CFG.win ? "" : `<p class="muted small">Both bottles ran dry, so most points ${m.winner < 0 ? "is level" : "wins"}.</p>`;
+  const rows = m.hist.map((h, k) => `<tr><td>${k + 1}</td>${[0, 1].map((i) => `<td class="${h.w === i ? "" : "muted"}">${h.spilled[i] ? '<span class="bad">spilled</span>' : ml(h.ml[i])}${h.w === i ? " <b>+1</b>" : ""}</td>`).join("")}</tr>`).join("");
+  openSheet(`<div class="row"><h3 class="grow">${esc(title)}</h3><button class="btn small" data-act="close">Close</button></div>
+    <div class="final"><span class="a">${m.points[0]}</span><span class="d">–</span><span class="b">${m.points[1]}</span></div>
+    ${why}
+    <table class="nums"><thead><tr><th>Round</th><th>${esc(nm[0])}</th><th>${esc(nm[1])}</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="row"><button class="btn grow" data-act="close">See the cups</button><button class="btn warm grow" data-act="again">New game</button></div>`);
+}
+function renderOdds() {
+  const S = STRENGTH;
+  const row = (name, r, a, b) => `<tr><td>${name}</td><td>${a ? `<b>${pct(r.aWins)}</b>` : ""}</td><td>${pct(r.draws)}</td><td>${r.avgRounds.toFixed(1)}</td><td>${r.p10}–${r.p90}</td><td>${pct(r.dryEnds)}</td></tr>`;
+  const lv = S ? `<div class="panel"><span class="label">Computer levels · ${S.games.toLocaleString()} games each</span>
+      <table class="nums"><thead><tr><th>Game</th><th>First wins</th><th>Draws</th><th>Rounds</th><th>Most games</th><th>Bottles ran dry</th></tr></thead><tbody>
+      ${row("Hard vs Easy", S.hardVsEasy, true)}${row("Hard vs Hard", S.hardVsHard, false)}${row("Easy vs Easy", S.easyVsEasy, false)}
+      </tbody></table>
+      <span class="muted small">Spills per pour: Easy ${pct(S.hardVsEasy.spillRate.easy)}, Hard ${pct(S.hardVsEasy.spillRate.hard)}. "Most games" is the middle 80% of game lengths. Measured ${esc(S.date)} by computer against computer with the page's own physics.</span></div>` : '<div class="panel"><span class="muted">The computers are being measured.</span></div>';
+  $("#v-odds").innerHTML = `<div class="page">
+    <div class="odds-grid">${lv}
+    <div class="panel"><span class="label">How it pours</span>
+      <table class="nums"><tbody>
+        <tr><td>Cup</td><td><b>${CFG.cap} ml</b></td></tr>
+        <tr><td>Each bottle, whole game</td><td><b>${CFG.bottle.toLocaleString()} ml</b> (${(CFG.bottle / CFG.cap).toFixed(0)} cups)</td></tr>
+        <tr><td>Pour speed</td><td>${CFG.r0} → ${CFG.rmax} ml/s over ${CFG.ramp} s</td></tr>
+        <tr><td>Still to come after letting go</td><td>up to ${Math.round(dribbleOf(CFG.rmax))} ml (${CFG.dribble} s)</td></tr>
+        <tr><td>Time per round</td><td>${CFG.limit} s</td></tr>
+      </tbody></table>
+      <span class="muted small">The same for both sides, worked out ${Math.round(1 / CFG.dt)} times a second.</span></div></div>
+  </div>`;
+}
+function renderSettings() {
+  $("#v-settings").innerHTML = `<div class="page settings">
+    <span class="label">Play</span>
+    <div class="set-row"><span class="grow">Vibration <button class="q" data-pop="A short buzz on Pour!, a spill and a point, on phones that allow it. iPhones don't let web pages vibrate." aria-label="What is this?">?</button></span><label class="switch"><input type="checkbox" id="setBuzz" ${settings.buzz ? "checked" : ""}><span></span></label></div>
+    <span class="label">Sound and motion</span><div id="fxset"></div>
+    <span class="label">More</span>
+    <div class="row wrap"><button class="btn small" data-act="rules">Rules</button><a class="btn small" href="../">All games</a></div>
+    ${G && !G.m.over ? `<button class="btn danger" data-act="quit">Quit this game</button>` : ""}
+    <span class="muted small">Build ${esc(BUILD)}</span>
+  </div>`;
+  if (FX && FX.renderSettings) FX.renderSettings($("#fxset"));
+}
+
+// ------------------------------------------------------------------ sheets, pop-ups
+function openSheet(html) {
+  closeSheet();
+  const b = document.createElement("div"); b.className = "sheet-back"; b.innerHTML = `<div class="bsheet" role="dialog" aria-modal="true">${html}</div>`;
+  b.addEventListener("click", (e) => { if (e.target === b) closeSheet(); });
+  document.body.appendChild(b);
+}
+function closeSheet() { const b = $(".sheet-back"); if (b) b.remove(); }
+let popEl = null;
+function closePop() { if (popEl) { popEl.remove(); popEl = null; } }
+function openPop(btn, text) {
+  closePop();
+  popEl = document.createElement("div"); popEl.className = "pop"; popEl.textContent = text; document.body.appendChild(popEl);
+  const r = btn.getBoundingClientRect(), w = popEl.offsetWidth, hh = popEl.offsetHeight;
+  popEl.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + "px";
+  popEl.style.top = (r.bottom + hh + 12 > innerHeight ? Math.max(8, r.top - hh - 8) : r.bottom + 8) + "px";
+}
+function openRules() {
+  openSheet(`<div class="row"><h3 class="grow">How to play</h3><button class="btn small" data-act="close">Close</button></div>
+    <p>Each player has a bottle and a cup. Lay the phone flat between you: the left half is one player, the right half the other.</p>
+    <ul><li>After 3-2-1, <b>hold your half</b> to pour. Let go to stop. One pour each per round.</li>
+    <li>The longer you hold, the faster it pours, and a little more comes after you let go.</li>
+    <li>Most water in the cup wins the point. <b>Spill over and you score nothing.</b> Same amount: no point.</li>
+    <li>The bottle has to last the whole game. What you pour is gone.</li>
+    <li><b>First to ${CFG.win} points wins.</b> If both bottles run dry first, most points wins.</li></ul>
+    <p class="small muted">On a laptop: hold A (left) and L (right). The cup has no line on it: judge it by eye. A round ends when both have let go, or after ${CFG.limit} seconds.</p>`);
+}
+
+// ------------------------------------------------------------------ tabs + events
+function setTab(t) {
+  tab = t; closePop();
+  if (t !== "play") { setHeld(0, false); setHeld(1, false); }
+  document.querySelectorAll("#tabs [data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.id === "v-" + t));
+  if (t === "play") renderPlay(); else if (t === "odds") renderOdds(); else renderSettings();
+}
+// pouring: pointer down / up on a half (several fingers at once are fine)
+const fingers = [new Set(), new Set()];
+document.addEventListener("pointerdown", (e) => {
+  const pad = e.target.closest(".pad[data-side]"); if (!pad || !G) return;
+  const i = +pad.dataset.side; if (isCpu(i)) return;
+  e.preventDefault();
+  try { pad.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  fingers[i].add(e.pointerId); setHeld(i, true);
+});
+const lift = (e) => { for (let i = 0; i < 2; i++) if (fingers[i].delete(e.pointerId) && fingers[i].size === 0) setHeld(i, false); };
+document.addEventListener("pointerup", lift);
+document.addEventListener("pointercancel", lift);
+document.addEventListener("contextmenu", (e) => { if (e.target.closest(".pad")) e.preventDefault(); });
+const KEY = { a: 0, l: 1 };
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest && e.target.closest("input, textarea")) return;
+  if (e.key === "Escape") { closePop(); closeSheet(); return; }
+  if (!G || tab !== "play" || $(".sheet-back")) return;
+  let i = KEY[e.key.toLowerCase()];
+  if (e.key === " " && G.mode === "cpu") i = 0;
+  if (i != null) { e.preventDefault(); if (!e.repeat) setHeld(i, true); return; }
+  if (e.key === "Enter") { const b = $("[data-act=go]"); if (b) { e.preventDefault(); b.click(); } }
+});
+document.addEventListener("keyup", (e) => {
+  let i = KEY[(e.key || "").toLowerCase()];
+  if (e.key === " " && G && G.mode === "cpu") i = 0;
+  if (i != null) setHeld(i, false);
+});
+document.addEventListener("visibilitychange", () => { if (document.hidden) { fingers.forEach((f) => f.clear()); setHeld(0, false); setHeld(1, false); } });
+document.addEventListener("click", (e) => {
+  const q = e.target.closest("[data-pop]");
+  if (q) { e.stopPropagation(); if (popEl && popEl._for === q) { closePop(); return; } openPop(q, q.dataset.pop); popEl._for = q; return; }
+  closePop();
+  const tb = e.target.closest("#tabs [data-tab]"); if (tb) { setTab(tb.dataset.tab); return; }
+  const md = e.target.closest("[data-mode]"); if (md) { settings.mode = md.dataset.mode; saveSettings(); renderSetup(); return; }
+  const lv = e.target.closest("[data-level]"); if (lv) { settings.level = lv.dataset.level; saveSettings(); renderSetup(); return; }
+  const b = e.target.closest("[data-act]"); if (!b || b.disabled) return;
+  const a = b.dataset.act;
+  if (a === "rules") openRules();
+  else if (a === "close") closeSheet();
+  else if (a === "play") { startGame(); }
+  else if (a === "go") startRound();
+  else if (a === "results") openResults();
+  else if (a === "again") { closeSheet(); G = null; store.del("pour:game"); renderSetup(); }
+  else if (a === "quit") quitGame();
+});
+document.addEventListener("input", (e) => { const n = e.target.closest("[data-name]"); if (n) { settings.names[+n.dataset.name] = n.value.slice(0, 12); saveSettings(); } });
+document.addEventListener("change", (e) => { if (e.target.id === "setBuzz") { settings.buzz = e.target.checked; saveSettings(); if (settings.buzz) buzz(30); } });
+
+// ------------------------------------------------------------------ boot
+function boot() {
+  if (FX) FX.init({ game: "bottle-pour", accent: "#f0b354" });
+  const saved = store.get("pour:game", null);
+  if (saved && saved.m && saved.m.v === 1 && Array.isArray(saved.m.bottles) && Array.isArray(saved.names)) G = saved;
+  else store.del("pour:game");
+  setTab("play");
+  if (window.PWA) PWA.safeToReload = () => !(G && (G.phase === "count" || G.phase === "live")) && !$(".sheet-back") && !(document.activeElement && document.activeElement.closest && document.activeElement.closest("input"));
+  window.PourApp = { get G() { return G; }, get RUN() { return RUN; }, settings, setHeld };
+}
+boot();
