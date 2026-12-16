@@ -6,3 +6,9 @@
 - Arena found two computer bugs before shipping: Hard read the other side as "finished" on the tick it pressed, and Hard's water budget grew for the leader (snowball). Fixed; Hard now beats Easy 75%.
 - Page bugs found by measuring: the round clock lost time when frames came slowly (rAF stamp earlier than the GO time; then a 0.25 s clamp). Build 3 runs the physics up to the moment of every press and let-go.
 - Live builds 1, 2, 3 pushed; PWA check 18/18; phone-view at 393, landscape and 1440.
+
+## 2026-12-16: build 4, hidden pours + bottle to scale (builder from the manager's brief)
+- Tim: pours hidden until both are done, then revealed together; bottle a bigger limit than the cup and drawn in proportion to it.
+- Cups covered during the round, "Done ✓" per side, reveal phase (covers lift, then ml + point). Bottle 1,500 -> 900 ml, drawn to the cup's scale with 100 ml ticks and a long mark per cupful; bottles drain live.
+- Computers pour blind (own bottle + past reveals only). First try: Easy wasted water (Hard won 99.9%); Easy now paces by its bottle. Arena 4,000: Hard beats Easy 81.0%.
+- New tests seen failing on build 3 first; 18 pass; mutation 17/17; pwa-check 18/18; WebKit screenshots at 393 portrait, landscape, 1440 mid-pour and at the reveal. Port 8765 was taken by another project's server (used 8793).

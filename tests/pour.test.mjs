@@ -2,6 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CFG, EMPTY, newMatch, newRound, newSide, press, release, stepSide, stepRound, endRound, roundWinner, scoreOf, rateAt, dribbleOf } from "../js/pour.mjs";
+import * as Pour from "../js/pour.mjs";
+import * as Bots from "../js/bots.mjs";
 
 // a finished side with this much in the cup
 const side = (ml, spilled = ml > CFG.cap) => ({ ...newSide(1000), poured: ml, spilled, st: "done" });
@@ -124,6 +126,51 @@ test("both bottles dry: most points wins, equal points is a draw", () => {
   endRound(m2, dry(100, 50));
   assert.equal(m2.over, true); assert.equal(m2.winner, 1);
 });
+// ------------------------------------------------------------------ the cups stay covered until the reveal
+// a live round, part way: side 0 still pouring, side 1 has let go
+function midRound() {
+  const m = newMatch(), r = newRound(m);
+  press(r.sides[0]); press(r.sides[1]);
+  for (let k = 0; k < 120; k++) stepRound(r, CFG.dt);     // 1 s
+  release(r.sides[1]);
+  for (let k = 0; k < 12; k++) stepRound(r, CFG.dt);
+  return { m, r };
+}
+test("while pouring, the screen shows no cup level, ml or spill; the bottles drain in sight", () => {
+  assert.equal(typeof Pour.shownSide, "function", "pour.mjs must say what the screen may show");
+  const { m, r } = midRound();
+  for (let i = 0; i < 2; i++) {
+    const v = Pour.shownSide(r, m, i, false);
+    assert.equal(v.cup, null, "cup hidden mid-round, side " + i);
+    assert.ok(Math.abs(v.bottle - r.sides[i].bottle) < 1e-9 && v.bottle < CFG.bottle, "bottle drains live");
+    assert.ok(!JSON.stringify(v).includes(String(Math.round(r.sides[i].poured))), "no ml anywhere in what is shown");
+  }
+  assert.equal(Pour.shownSide(r, m, 0, false).done, false, "still pouring");
+  assert.equal(Pour.shownSide(r, m, 1, false).done, true, "let go: Done");
+  while (!r.over) stepRound(r, CFG.dt);
+  const pouredNow = r.sides.map((s) => s.poured);
+  endRound(m, r);
+  for (let i = 0; i < 2; i++) {
+    const v = Pour.shownSide(r, m, i, true);
+    assert.ok(v.cup && Math.abs(v.cup.ml - pouredNow[i]) < 1e-9, "revealed: the cup shows its ml");
+  }
+});
+test("the computer can't see either cup mid-round, only its own bottle and past reveals", () => {
+  const { m, r } = midRound();
+  for (let i = 0; i < 2; i++) {
+    const a = JSON.stringify(Bots.seen(r, m, i));
+    // change both cups (ml and spill) without touching the bottles: what it sees must not change
+    const keep = r.sides.map((s) => ({ poured: s.poured, spilled: s.spilled }));
+    r.sides.forEach((s) => { s.poured += 77; s.spilled = !s.spilled; });
+    assert.equal(JSON.stringify(Bots.seen(r, m, i)), a, "seen() leaks a cup, side " + i);
+    // and the other side's live bottle is not shown to it either
+    r.sides[1 - i].bottle -= 50;
+    assert.equal(JSON.stringify(Bots.seen(r, m, i)), a, "seen() leaks the other side's pour, side " + i);
+    r.sides[1 - i].bottle += 50;
+    r.sides.forEach((s, k) => Object.assign(s, keep[k]));
+  }
+});
+
 test("one dry bottle: the game goes on", () => {
   const m = newMatch();
   const s = [side(100), side(50)]; s[0].bottle = 0;

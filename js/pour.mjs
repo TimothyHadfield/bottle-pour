@@ -3,7 +3,7 @@
 
 export const CFG = Object.freeze({
   cap: 300,        // ml the cup holds (there is no line on it)
-  bottle: 1500,    // ml in each bottle for the whole game (5 cups)
+  bottle: 900,     // ml in each bottle for the whole game (3 cups)
   r0: 50,          // ml/s the moment you press
   rmax: 170,       // ml/s once you have held for `ramp` seconds
   ramp: 1.5,       // s from the first drop to full speed
@@ -62,9 +62,23 @@ export function stepRound(r, dt, c = CFG) {
   if (r.sides.every((s) => s.st === "done")) r.over = true;
 }
 
+// ------------------------------------------------------------------ what the screen may show of one side
+// The cups are covered until both have finished: `revealed` false means no cup level, no ml and no spill.
+// The bottle drains in plain sight (players judge their pour by how far it drops). r may be null (no round).
+export function shownSide(r, m, i, revealed) {
+  const s = r ? r.sides[i] : null;
+  return {
+    bottle: s ? s.bottle : m.bottles[i],
+    tipped: !!s && (s.st === "pour" || s.st === "drip"),
+    rate: s ? s.rate : 0,
+    done: !!s && s.held > 0 && (s.st === "drip" || s.st === "done"),
+    cup: revealed && s ? { ml: s.poured, spilled: s.spilled } : null,
+  };
+}
+
 // ------------------------------------------------------------------ the match
 export function newMatch(c = CFG) {
-  return { v: 1, bottles: [c.bottle, c.bottle], points: [0, 0], round: 1, hist: [], over: false, winner: null };
+  return { v: 2, bottles: [c.bottle, c.bottle], points: [0, 0], round: 1, hist: [], over: false, winner: null };
 }
 // winner: 0 / 1, or -1 for a draw
 export function endRound(m, r, c = CFG) {

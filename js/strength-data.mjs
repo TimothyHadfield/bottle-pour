@@ -4,37 +4,37 @@ export const STRENGTH = {
  "games": 4000,
  "cfg": {
   "cap": 300,
-  "bottle": 1500
+  "bottle": 900
  },
  "hardVsEasy": {
   "a": "hard",
   "b": "easy",
   "games": 4000,
-  "aWins": 0.75,
-  "bWins": 0.25,
-  "draws": 0,
-  "avgRounds": 7.721,
-  "medRounds": 8,
-  "p10": 6,
+  "aWins": 0.81025,
+  "bWins": 0.18575,
+  "draws": 0.004,
+  "avgRounds": 7.5435,
+  "medRounds": 9,
+  "p10": 5,
   "p90": 9,
-  "dryEnds": 0,
+  "dryEnds": 0.004,
   "spillRate": {
    "hard": 0,
-   "easy": 0.10819109905886107
+   "easy": 0.025504782146652496
   }
  },
  "hardVsHard": {
   "a": "hard",
   "b": "hard",
   "games": 4000,
-  "aWins": 0.3635,
-  "bWins": 0.35975,
-  "draws": 0.27675,
-  "avgRounds": 7.81175,
-  "medRounds": 8,
-  "p10": 7,
-  "p90": 8,
-  "dryEnds": 0.71275,
+  "aWins": 0.49625,
+  "bWins": 0.50375,
+  "draws": 0,
+  "avgRounds": 5.17925,
+  "medRounds": 5,
+  "p10": 5,
+  "p90": 6,
+  "dryEnds": 0,
   "spillRate": {
    "hard": 0
   }
@@ -43,16 +43,16 @@ export const STRENGTH = {
   "a": "easy",
   "b": "easy",
   "games": 4000,
-  "aWins": 0.4565,
-  "bWins": 0.43625,
-  "draws": 0.10725,
-  "avgRounds": 6.4695,
-  "medRounds": 7,
-  "p10": 6,
-  "p90": 7,
-  "dryEnds": 0.67625,
+  "aWins": 0.402,
+  "bWins": 0.40075,
+  "draws": 0.19725,
+  "avgRounds": 7.5415,
+  "medRounds": 8,
+  "p10": 5,
+  "p90": 9,
+  "dryEnds": 0.26925,
   "spillRate": {
-   "easy": 0.10819698268130817
+   "easy": 0.019242057377650598
   }
  }
 };

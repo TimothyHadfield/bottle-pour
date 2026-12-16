@@ -135,6 +135,15 @@ nav.tabs .brand { display: none; }
 .spillw { fill: var(--water); fill-opacity: .85; }
 .cap { fill: var(--pc); }
 .table-line { stroke: #2f3548; stroke-width: 3; stroke-linecap: round; }
+.mark { stroke: #e8eef8; stroke-width: 1.6; stroke-opacity: .55; }
+.mark.cupmark { stroke-width: 2.4; stroke-opacity: .85; }
+/* the cover over each cup while pouring; it lifts at the reveal */
+.sleeve-g { transform: translateY(-120px); opacity: 0; transition: transform .55s cubic-bezier(.3,.7,.3,1), opacity .45s; }
+.pad.covered .sleeve-g { transform: none; opacity: 1; }
+.sleeve { fill: #2a3042; stroke: #c9d6e8; stroke-width: 2.2; stroke-linejoin: round; }
+.sleeve-band { stroke: var(--pc); stroke-width: 3; stroke-opacity: .75; }
+.sleeve-q { fill: var(--muted); font-size: 30px; font-weight: 900; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.res.done { color: var(--good); font-size: 16px; }
 
 /* ------------------------------------------------ pages (Odds, Settings) */
 .page { width: 100%; max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1; overflow-y: auto; }
@@ -178,4 +187,4 @@ table.nums td b { color: var(--accent-warm); }
   .who { padding-top: 4px; min-height: 24px; }
   .hint { bottom: 28px; }
 }
-@media (prefers-reduced-motion: reduce) { .bottle-g { transition: none; } .big-msg span { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .bottle-g, .sleeve-g { transition: none; } .big-msg span { animation: none; } }

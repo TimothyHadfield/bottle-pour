@@ -1,5 +1,5 @@
 // Bottle Pour: the page. Setup, the two-sided table, the computer, results, odds, settings.
-import { CFG, EMPTY, newMatch, newRound, stepRound, press, release, endRound, scoreOf, dribbleOf } from "./pour.mjs";
+import { CFG, EMPTY, newMatch, newRound, stepRound, press, release, endRound, dribbleOf, shownSide } from "./pour.mjs";
 import { makeBot, seen, LEVELS, LEVEL_NAME } from "./bots.mjs";
 import { STRENGTH } from "./strength-data.mjs";
 
@@ -30,11 +30,12 @@ if (FX && FX.define) FX.define("pour", (k) => {
 }, "moves");
 
 // ------------------------------------------------------------------ game holder
-// G: { gid, mode, level, names, m (match), phase: ready | count | live | result | over }
+// G: { gid, mode, level, names, m (match), phase: ready | count | live | reveal | result | over }
 // RUN: the round being played (not saved: a reload mid-round replays that round with the same bottles)
 let G = null, RUN = null, tab = "play", gen = 0;
 const isCpu = (i) => !!G && G.mode === "cpu" && i === 1;
-function saveGame() { if (G) store.set("pour:game", { ...G, phase: G.phase === "count" || G.phase === "live" ? "ready" : G.phase }); }
+const savedPhase = (p) => (p === "count" || p === "live" ? "ready" : p === "reveal" ? (G.m.over ? "over" : "result") : p);
+function saveGame() { if (G) store.set("pour:game", { ...G, phase: savedPhase(G.phase) }); }
 
 function startGame() {
   gen++; stopLoop(); RUN = null;
@@ -48,9 +49,9 @@ function quitGame() { gen++; stopLoop(); RUN = null; G = null; store.del("pour:g
 // ------------------------------------------------------------------ a round: countdown, live loop, result
 const held = [false, false];
 function startRound() {
-  if (!G || G.m.over || G.phase === "count" || G.phase === "live") return;
+  if (!G || G.m.over || G.phase === "count" || G.phase === "live" || G.phase === "reveal") return;
   const my = ++gen;
-  RUN = { r: newRound(G.m), bots: [0, 1].map((i) => (isCpu(i) ? makeBot(G.level) : null)), acc: 0, last: 0, raf: 0, snd: [0, 0], spillSeen: [false, false] };
+  RUN = { r: newRound(G.m), bots: [0, 1].map((i) => (isCpu(i) ? makeBot(G.level) : null)), acc: 0, last: 0, raf: 0, snd: [0, 0], lifted: false };
   RUN.bots.forEach((b) => b && b.round());
   G.phase = "count"; renderGame();
   let n = 3;
@@ -87,28 +88,43 @@ function frame(now) {
   for (let i = 0; i < 2; i++) {
     const s = r.sides[i];
     if (s.rate > 0 && now - R.snd[i] > 120) { R.snd[i] = now; FX && FX.play("pour", { pan: i ? 0.6 : -0.6, vol: 0.4 + 0.6 * s.rate / CFG.rmax }); }
-    if (s.spilled && !R.spillSeen[i]) { R.spillSeen[i] = true; FX && FX.play("splash", { pan: i ? 0.6 : -0.6 }); if (!isCpu(i)) buzz([30, 40, 30]); }
   }
-  drawScenes(); drawPhase();
+  drawScenes(); drawPhase(); drawDone();
   if (r.over) finishRound(); else R.raf = requestAnimationFrame(frame);
 }
 function stopLoop() { if (RUN && RUN.raf) cancelAnimationFrame(RUN.raf); }
+// both have finished (or time ran out): score it now, show it after the covers lift together
+const LIFT_AT = 450, SHOW_AT = 1150;
 function finishRound() {
-  const r = RUN.r, m = G.m;
+  const r = RUN.r, m = G.m, my = gen;
   const w = endRound(m, r);
-  G.phase = m.over ? "over" : "result";
   G.last = { ml: r.sides.map((s) => s.poured), spilled: r.sides.map((s) => s.spilled), w };
-  saveGame();
-  if (w >= 0) { FX && FX.play("coins", { pan: w ? 0.5 : -0.5 }); buzz(60); } else FX && FX.play("miss");
-  renderGame();
-  if (m.over) {
-    const my = gen;
-    setTimeout(() => {
+  G.timeUp = r.t >= CFG.limit;
+  G.phase = "reveal"; saveGame(); renderGame();
+  setTimeout(() => {
+    if (my !== gen || !G || G.phase !== "reveal") return;
+    RUN.lifted = true; updatePad(0); updatePad(1);
+    G.last.spilled.forEach((sp, i) => { if (sp) { FX && FX.play("splash", { pan: i ? 0.6 : -0.6 }); if (!isCpu(i)) buzz([30, 40, 30]); } });
+  }, LIFT_AT);
+  setTimeout(() => {
+    if (my !== gen || !G || G.phase !== "reveal") return;
+    G.phase = m.over ? "over" : "result"; saveGame();
+    if (w >= 0) { FX && FX.play("coins", { pan: w ? 0.5 : -0.5 }); buzz(60); } else FX && FX.play("miss");
+    renderGame();
+    if (m.over) setTimeout(() => {
       if (my !== gen || !G || !G.m.over) return;
       const iWon = G.mode === "cpu" ? m.winner === 0 : m.winner >= 0;
       FX && FX.play(iWon ? "win" : "lose"); FX && FX.celebrate && FX.celebrate({ kind: iWon ? "win" : "lose" });
       openResults();
     }, 900);
+  }, SHOW_AT);
+}
+// "Done ✓" under a cup once that side has let go (no amount)
+function drawDone() {
+  for (let i = 0; i < 2; i++) {
+    const res = $(`.pad[data-side="${i}"] .res`); if (!res) continue;
+    const t = resHTML(i);
+    if (res.dataset.t !== t) { res.dataset.t = t; res.innerHTML = t; res.classList.toggle("done", t === DONE); }
   }
 }
 function setHeld(i, on) {
@@ -121,64 +137,103 @@ function setHeld(i, on) {
 }
 
 // ------------------------------------------------------------------ drawing one side (cup and bottle)
-// viewBox 0 0 200 320. Cup inside: top y 200 (80 wide), bottom y 300 (64 wide), centred on x 145.
-// The bottle turns about (85, 95); poured, its mouth sits at (142, 125) over the cup.
-const CUP = { top: 200, bot: 300, wt: 80, wb: 64, cx: 145 };
-const PIV = "85px 95px", ANG_POUR = 118, ANG_REST = 32, MOUTH = { x: 144, y: 118 };
-const BOTTLE_PATH = "M54,160 Q48,160 48,152 L48,70 Q48,58 60,52 L64,48 L64,30 L76,30 L76,48 L80,52 Q92,58 92,70 L92,152 Q92,160 86,160 Z";
+// Cup and bottle are drawn to the same scale: SC square units per ml, so equal areas hold equal water.
+// The bottle body is a plain 60-wide tube (its height comes from CFG.bottle), with a tick every 100 ml and
+// a long mark every cupful. The tube is the same from either end, so the marks read right upright or tipped.
+const CUP = { top: 240, bot: 300, wt: 68, wb: 52, cx: 175 };
+const SC = ((CUP.wt + CUP.wb) / 2) * (CUP.bot - CUP.top) / CFG.cap;
+const BOT = { x: 75, w: 60, base: 300 };
+BOT.len = CFG.bottle * SC / BOT.w; BOT.top = BOT.base - BOT.len;
+const MOUTH0 = { x: BOT.x, y: BOT.top - 30 }, MOUTH = { x: CUP.cx - 6, y: CUP.top - 30 }, ANG_POUR = 140;
+// the turning point that puts the tipped bottle's mouth over the cup
+const PIV = (() => {
+  const a = ANG_POUR * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  const rx = MOUTH0.x * c - MOUTH0.y * s, ry = MOUTH0.x * s + MOUTH0.y * c;
+  const bx = MOUTH.x - rx, by = MOUTH.y - ry, det = 2 - 2 * c;
+  return { x: ((1 - c) * bx - s * by) / det, y: (s * bx + (1 - c) * by) / det };
+})();
+const BOTTLE_PATH = (() => {
+  const x = BOT.x, h = BOT.w / 2, t = BOT.top, b = BOT.base;
+  return `M${x - h},${t} L${x - h},${b - 5} Q${x - h},${b} ${x - h + 5},${b} L${x + h - 5},${b} Q${x + h},${b} ${x + h},${b - 5} L${x + h},${t} Q${x + h},${t - 10} ${x + 12},${t - 16} L${x + 12},${t - 30} L${x - 12},${t - 30} L${x - 12},${t - 16} Q${x - h},${t - 10} ${x - h},${t} Z`;
+})();
+const VIEW = (() => {                                         // what both bottle positions and the cup cover
+  const a = ANG_POUR * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), h = BOT.w / 2;
+  const pts = [[BOT.x - h, BOT.base], [BOT.x + h, BOT.base], [BOT.x - h, BOT.top - 36], [BOT.x + h, BOT.top - 36]];
+  const turned = pts.map(([x, y]) => [PIV.x + (x - PIV.x) * c - (y - PIV.y) * s, PIV.y + (x - PIV.x) * s + (y - PIV.y) * c]);
+  const all = pts.concat(turned, [[CUP.cx + 46, CUP.bot + 10], [CUP.cx - 46, CUP.top - 8]]);
+  const x0 = Math.min(...all.map((p) => p[0])) - 4, x1 = Math.max(...all.map((p) => p[0])) + 4;
+  const y0 = Math.min(...all.map((p) => p[1])) - 4, y1 = Math.max(...all.map((p) => p[1])) + 2;
+  return `${x0.toFixed(0)} ${y0.toFixed(0)} ${(x1 - x0).toFixed(0)} ${(y1 - y0).toFixed(0)}`;
+})();
+function bottleMarks() {
+  let out = "";
+  for (let v = 100; v < CFG.bottle - 1; v += 100) {
+    const y = (BOT.base - v * SC / BOT.w).toFixed(1), cup = v % CFG.cap === 0;
+    out += cup ? `<line class="mark cupmark" x1="${BOT.x - BOT.w / 2}" y1="${y}" x2="${BOT.x + BOT.w / 2}" y2="${y}"/>`
+      : `<line class="mark" x1="${BOT.x - BOT.w / 2}" y1="${y}" x2="${BOT.x - BOT.w / 2 + 13}" y2="${y}"/>`;
+  }
+  return out;
+}
 function cupLevel(f) {                                       // water height for a share of the cup (by area)
   const H = CUP.bot - CUP.top, a = (CUP.wt - CUP.wb) / (2 * H), full = CUP.wb * H + a * H * H;
   return f <= 0 ? 0 : (-CUP.wb + Math.sqrt(CUP.wb * CUP.wb + 4 * a * f * full)) / (2 * a);
 }
 const halfW = (y) => (CUP.wb + (CUP.wt - CUP.wb) * (CUP.bot - y) / (CUP.bot - CUP.top)) / 2;
 function sceneSVG(i) {
-  return `<svg class="scene" viewBox="16 18 184 294" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-    <defs><clipPath id="bc${i}"><path d="${BOTTLE_PATH}"/></clipPath></defs>
-    <line class="table-line" x1="92" y1="303" x2="198" y2="303"/>
-    <ellipse class="spillw" data-k="puddle" cx="145" cy="304" rx="0" ry="4"/>
+  const L = CUP.cx - CUP.wt / 2, Rr = CUP.cx + CUP.wt / 2, bl = CUP.cx - CUP.wb / 2, br = CUP.cx + CUP.wb / 2;
+  return `<svg class="scene" viewBox="${VIEW}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+    <defs><clipPath id="bc${i}"><rect x="${BOT.x - BOT.w / 2}" y="${BOT.top}" width="${BOT.w}" height="${BOT.len}" rx="5"/></clipPath></defs>
+    <line class="table-line" x1="${BOT.x - BOT.w / 2 - 6}" y1="303" x2="${CUP.cx + 44}" y2="303"/>
+    <ellipse class="spillw" data-k="puddle" cx="${CUP.cx}" cy="304" rx="0" ry="4"/>
     <rect class="stream" data-k="stream" x="${MOUTH.x - 2}" y="${MOUTH.y}" width="4" height="0" rx="2"/>
     <polygon class="cupwater" data-k="cw" points=""/>
-    <polygon class="spillw" data-k="dl" points="103,199 107,199 114,301 108,302" opacity="0"/>
-    <polygon class="spillw" data-k="dr" points="187,199 183,199 176,301 182,302" opacity="0"/>
-    <path class="glass" d="M${CUP.cx - CUP.wt / 2 - 2},${CUP.top - 2} L${CUP.cx + CUP.wt / 2 + 2},${CUP.top - 2} L${CUP.cx + CUP.wb / 2 + 1},${CUP.bot + 1} L${CUP.cx - CUP.wb / 2 - 1},${CUP.bot + 1} Z"/>
-    <g class="bottle-g" data-k="bottle" style="transform-origin:${PIV};transform:rotate(${ANG_REST}deg)">
-      <rect class="water" data-k="bw" x="44" y="30" width="52" height="0" clip-path="url(#bc${i})"/>
+    <polygon class="spillw" data-k="dl" points="${L - 3},${CUP.top - 1} ${L + 1},${CUP.top - 1} ${bl + 6},${CUP.bot + 1} ${bl},${CUP.bot + 2}" opacity="0"/>
+    <polygon class="spillw" data-k="dr" points="${Rr + 3},${CUP.top - 1} ${Rr - 1},${CUP.top - 1} ${br - 6},${CUP.bot + 1} ${br},${CUP.bot + 2}" opacity="0"/>
+    <path class="glass" d="M${L - 2},${CUP.top - 2} L${Rr + 2},${CUP.top - 2} L${br + 1},${CUP.bot + 1} L${bl - 1},${CUP.bot + 1} Z"/>
+    <g class="sleeve-g" data-k="sleeve">
+      <path class="sleeve" d="M${L - 6},${CUP.top - 6} L${Rr + 6},${CUP.top - 6} L${br + 4},${CUP.bot + 2} L${bl - 4},${CUP.bot + 2} Z"/>
+      <line class="sleeve-band" x1="${L - 4}" y1="${CUP.top + 4}" x2="${Rr + 4}" y2="${CUP.top + 4}"/>
+      <text class="sleeve-q" x="${CUP.cx}" y="${CUP.top + 44}" text-anchor="middle"${i ? ` transform="translate(${2 * CUP.cx},0) scale(-1,1)"` : ""}>?</text>
+    </g>
+    <g class="bottle-g" data-k="bottle" style="transform-origin:${PIV.x.toFixed(2)}px ${PIV.y.toFixed(2)}px;transform:rotate(0deg)">
+      <rect class="water" data-k="bw" x="${BOT.x - BOT.w / 2}" y="${BOT.top}" width="${BOT.w}" height="0" clip-path="url(#bc${i})"/>
+      ${bottleMarks()}
       <path class="glass" d="${BOTTLE_PATH}"/>
-      <rect class="cap" x="62" y="27" width="16" height="5" rx="1.5"/>
+      <rect class="cap" x="${BOT.x - 13}" y="${BOT.top - 35}" width="26" height="6" rx="1.5"/>
     </g>
   </svg>`;
 }
-function drawScene(i, s, bottleNow) {
+// v: what the screen may show of this side (shownSide); the cup is null while it is covered
+function drawScene(i, v) {
   const svg = $(`.pad[data-side="${i}"] svg.scene`); if (!svg) return;
   const k = (n) => svg.querySelector(`[data-k="${n}"]`);
-  const pouring = s && (s.st === "pour" || s.st === "drip");
-  const poured = s ? s.poured : 0, spilled = !!(s && s.spilled);
-  const f = Math.min(1, poured / CFG.cap);
-  // bottle: tipped while pouring (water at the mouth end), upright-ish at rest (water at the bottom)
-  const g = k("bottle"); g.style.transform = `rotate(${pouring ? ANG_POUR : ANG_REST}deg)`;
-  const bf = Math.max(0, Math.min(1, bottleNow / CFG.bottle)), bw = k("bw");
-  bw.setAttribute("height", (130 * bf).toFixed(1));
-  bw.setAttribute("y", (pouring ? 30 : 160 - 130 * bf).toFixed(1));
-  // cup water
-  const h = cupLevel(f), y = CUP.bot - h, cw = k("cw");
+  // bottle: tipped while pouring (water at the mouth end), upright at rest (water at the bottom)
+  k("bottle").style.transform = `rotate(${v.tipped ? ANG_POUR : 0}deg)`;
+  const bh = BOT.len * Math.max(0, Math.min(1, v.bottle / CFG.bottle)), bw = k("bw");
+  bw.setAttribute("height", bh.toFixed(1));
+  bw.setAttribute("y", (v.tipped ? BOT.top : BOT.base - bh).toFixed(1));
+  // cup water: only once uncovered
+  const poured = v.cup ? v.cup.ml : 0, spilled = !!(v.cup && v.cup.spilled);
+  const h = cupLevel(Math.min(1, poured / CFG.cap)), y = CUP.bot - h, cw = k("cw");
   if (h > 0.2) cw.setAttribute("points", `${CUP.cx - halfW(y)},${y} ${CUP.cx + halfW(y)},${y} ${CUP.cx + CUP.wb / 2},${CUP.bot} ${CUP.cx - CUP.wb / 2},${CUP.bot}`);
   else cw.setAttribute("points", "");
-  // stream from the mouth to the water
-  const st = k("stream"), w = s && s.rate > 0 ? 1.5 + 4.5 * s.rate / CFG.rmax : 0;
+  // stream from the mouth into the cup (under the cover while it is on)
+  const st = k("stream"), w = v.rate > 0 ? 1.5 + 4.5 * v.rate / CFG.rmax : 0;
   st.setAttribute("width", w.toFixed(2)); st.setAttribute("x", (MOUTH.x - w / 2).toFixed(2));
-  st.setAttribute("height", w > 0 ? Math.max(0, y - MOUTH.y).toFixed(1) : "0");
+  st.setAttribute("height", w > 0 ? Math.max(0, (v.cup ? y : CUP.top + 6) - MOUTH.y).toFixed(1) : "0");
   // spill: water down the outside and a puddle
   const over = spilled ? Math.min(1, (poured - CFG.cap) / 40 + 0.35) : 0;
   k("dl").setAttribute("opacity", over.toFixed(2)); k("dr").setAttribute("opacity", over.toFixed(2));
-  k("puddle").setAttribute("rx", (spilled ? 30 + 40 * Math.min(1, (poured - CFG.cap) / 120) : 0).toFixed(1));
+  k("puddle").setAttribute("rx", (spilled ? 26 + 22 * Math.min(1, (poured - CFG.cap) / 120) : 0).toFixed(1));
 }
+const revealed = () => G.phase === "reveal" || G.phase === "result" || G.phase === "over";
+const covered = () => G.phase === "count" || G.phase === "live" || (G.phase === "reveal" && !(RUN && RUN.lifted));
 function drawScenes() {
-  const r = RUN && RUN.r;
+  const r = RUN && RUN.r, open = revealed();
   for (let i = 0; i < 2; i++) {
-    let s = r ? r.sides[i] : null, b = G.m.bottles[i];
-    if (s) b = s.bottle;
-    else if ((G.phase === "result" || G.phase === "over") && G.last) s = { poured: G.last.ml[i], spilled: G.last.spilled[i], rate: 0, st: "done" };
-    drawScene(i, s, b);
+    const v = shownSide(r, G.m, i, open);
+    if (open && !v.cup && G.last) v.cup = { ml: G.last.ml[i], spilled: G.last.spilled[i] };   // after a reload
+    drawScene(i, v);
   }
 }
 
@@ -188,13 +243,16 @@ function phaseText() {
   if (G.phase === "ready") return m.hist.length ? "Cups emptied" : "First to " + CFG.win;
   if (G.phase === "count") return "Get ready";
   if (G.phase === "live") { const left = Math.max(0, Math.ceil(CFG.limit - RUN.r.t)); return `Pour! ${left} s`; }
+  if (G.phase === "reveal") return G.timeUp ? "Time! Lifting the cups" : "Both done! Lifting the cups";
   const w = G.last ? G.last.w : -1;
   if (G.phase === "over") return m.winner < 0 ? "Draw" : (G.mode === "cpu" && m.winner === 0 ? "You win!" : nm[m.winner] + " wins!");
   if (w < 0) return G.last && G.last.spilled.every(Boolean) ? "Both spilled: no point" : "No point";
   return "Point to " + (G.mode === "cpu" && w === 0 ? "you" : nm[w]);
 }
 function drawPhase() { const p = $(".phase"); if (p) p.textContent = phaseText(); }
+const DONE = "Done ✓";
 function resHTML(i) {
+  if ((G.phase === "live" || G.phase === "reveal") && RUN) return shownSide(RUN.r, G.m, i, false).done ? DONE : "";
   if (!(G.phase === "result" || G.phase === "over") || !G.last) return "";
   const plus = G.last.w === i ? `<span class="plus">+1</span>` : "";
   return G.last.spilled[i] ? `Spilled!${plus}` : `${ml(G.last.ml[i])}${plus}`;
@@ -214,18 +272,21 @@ function updatePad(i) {
   const pad = $(`.pad[data-side="${i}"]`); if (!pad) return;
   const m = G.m, cpu = isCpu(i), pts = m.points[i], done = G.phase === "result" || G.phase === "over";
   pad.classList.toggle("held", held[i] && !cpu);
+  pad.classList.toggle("covered", covered());
   pad.classList.toggle("won", done && !!G.last && G.last.w === i);
   pad.querySelectorAll(".pips i").forEach((el, k) => el.classList.toggle("on", k < pts));
   pad.querySelector(".pips").setAttribute("aria-label", pts + " points");
   pad.querySelector(".bml").textContent = "Bottle " + (m.bottles[i] <= EMPTY ? "empty" : ml(m.bottles[i]));
-  const res = pad.querySelector(".res");
-  res.innerHTML = resHTML(i); res.classList.toggle("spill", done && !!G.last && G.last.spilled[i]);
+  const res = pad.querySelector(".res"), t = resHTML(i);
+  res.dataset.t = t; res.innerHTML = t; res.classList.toggle("done", t === DONE);
+  res.classList.toggle("spill", done && !!G.last && G.last.spilled[i]);
   const hint = pad.querySelector(".hint"); if (hint) hint.hidden = !(G.phase === "ready" || G.phase === "count");
 }
 function actionsHTML() {
   const m = G.m;
   if (G.phase === "ready") return `<button class="btn big warm" data-act="go">Start round ${m.round}<span class="sub">3-2-1, then hold your side</span></button>`;
   if (G.phase === "count" || G.phase === "live") return `<div class="wait">Hold to pour · let go to stop</div>`;
+  if (G.phase === "reveal") return `<div class="wait">Lifting the cups…</div>`;
   if (G.phase === "result") return `<button class="btn big warm" data-act="go">Next round<span class="sub">round ${m.round}</span></button>`;
   return `<button class="btn big" data-act="results">Results</button><button class="btn big warm" data-act="again">New game</button>`;
 }
@@ -239,7 +300,7 @@ function renderGame() {
       <div class="actions"></div>
     </div>`;
   }
-  $(".rnd b", v).textContent = G.phase === "result" || G.phase === "over" ? G.m.hist.length : G.m.round;
+  $(".rnd b", v).textContent = revealed() ? G.m.hist.length : G.m.round;
   drawPhase();
   updatePad(0); updatePad(1);
   $(".actions", v).innerHTML = actionsHTML();
@@ -262,7 +323,7 @@ function renderSetup() {
   </div>`;
 }
 function levelBlurb() {
-  const how = "Easy aims for a random amount and judges the after-pour badly. Hard watches your cup, waits for you to start, keeps water for later rounds. Both see only what you see.";
+  const how = "Both pour blind like you: they see their own bottle drop and the cups from past rounds, never a cup mid-pour. Easy guesses roughly how much water it can spare and misreads its bottle. Hard reads its bottle well and plans from how much you poured before and how much water each bottle has left.";
   const m = STRENGTH && STRENGTH.hardVsEasy;
   return m ? `${how} Measured over ${STRENGTH.games.toLocaleString()} games: Hard beats Easy ${pct(m.aWins)} of the time.` : how;
 }
@@ -288,7 +349,7 @@ function renderOdds() {
       <table class="nums"><thead><tr><th>Game</th><th>Hard wins</th><th>Draws</th><th>Rounds</th><th>Ran dry</th></tr></thead><tbody>
       ${row("Hard vs Easy", S.hardVsEasy, true)}${row("Hard vs Hard", S.hardVsHard, false)}${row("Easy vs Easy", S.easyVsEasy, false)}
       </tbody></table>
-      <span class="muted small">Spills per pour: Easy ${pct(S.hardVsEasy.spillRate.easy)}, Hard ${pct(S.hardVsEasy.spillRate.hard)}. Rounds: average (most games). Ran dry: both bottles emptied before anyone had ${CFG.win}. Measured ${esc(S.date)} by computer against computer with the page's own physics.</span></div>` : '<div class="panel"><span class="muted">The computers are being measured.</span></div>';
+      <span class="muted small">Spills per pour: Easy ${pct(S.hardVsEasy.spillRate.easy)}, Hard ${pct(S.hardVsEasy.spillRate.hard)}. Rounds: average (most games). Ran dry: both bottles emptied before anyone had ${CFG.win}. Measured ${esc(S.date)} by computer against computer with the page's own physics, both pouring blind.</span></div>` : '<div class="panel"><span class="muted">The computers are being measured.</span></div>';
   $("#v-odds").innerHTML = `<div class="page">
     <div class="odds-grid">${lv}
     <div class="panel"><span class="label">How it pours</span>
@@ -336,11 +397,12 @@ function openRules() {
   openSheet(`<div class="row"><h3 class="grow">How to play</h3><button class="btn small" data-act="close">Close</button></div>
     <p>Each player has a bottle and a cup. Lay the phone flat between you: the left half is one player, the right half the other.</p>
     <ul><li>After 3-2-1, <b>hold your half</b> to pour. Let go to stop. One pour each per round.</li>
+    <li><b>Both cups are covered while you pour.</b> Judge your pour by how far your bottle drops: each long mark on the bottle is one cupful (${CFG.cap} ml), each short one 100 ml.</li>
     <li>The longer you hold, the faster it pours, and a little more comes after you let go.</li>
-    <li>Most water in the cup wins the point. <b>Spill over and you score nothing.</b> Same amount: no point.</li>
-    <li>The bottle has to last the whole game. What you pour is gone.</li>
+    <li>When both have let go, the covers lift together. Most water in the cup wins the point. <b>Spill over and you score nothing.</b> Same amount: no point.</li>
+    <li>The bottle holds only ${(CFG.bottle / CFG.cap).toFixed(0)} cups and has to last the whole game. What you pour is gone.</li>
     <li><b>First to ${CFG.win} points wins.</b> If both bottles run dry first, most points wins.</li></ul>
-    <p class="small muted">On a laptop: hold A (left) and L (right). The cup has no line on it: judge it by eye. A round ends when both have let go, or after ${CFG.limit} seconds.</p>`);
+    <p class="small muted">On a laptop: hold A (left) and L (right). A round ends when both have let go, or after ${CFG.limit} seconds.</p>`);
 }
 
 // ------------------------------------------------------------------ tabs + events
@@ -404,7 +466,7 @@ document.addEventListener("change", (e) => { if (e.target.id === "setBuzz") { se
 function boot() {
   if (FX) FX.init({ game: "bottle-pour", accent: "#f0b354" });
   const saved = store.get("pour:game", null);
-  if (saved && saved.m && saved.m.v === 1 && Array.isArray(saved.m.bottles) && Array.isArray(saved.names)) G = saved;
+  if (saved && saved.m && saved.m.v === 2 && Array.isArray(saved.m.bottles) && Array.isArray(saved.names)) G = saved;
   else store.del("pour:game");
   setTab("play");
   if (window.PWA) PWA.safeToReload = () => (!G || G.m.over) && !$(".sheet-back") && !(document.activeElement && document.activeElement.closest && document.activeElement.closest("input"));
