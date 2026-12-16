@@ -66,10 +66,11 @@ function startRound() {
   };
   tick();
 }
-function frame(now) {
-  if (!RUN || !G || G.phase !== "live") return;
+// run the physics up to `now` (ms). Called every frame and also right before a press or a let-go, so a
+// finger's timing counts to the step (1/120 s) however slowly the screen redraws.
+function advance(now) {
   const R = RUN, r = R.r;
-  R.acc += Math.max(0, Math.min(0.25, (now - R.last) / 1000)); R.last = now;      // a long stall (tab away) is not counted
+  R.acc += Math.max(0, Math.min(1, (now - R.last) / 1000)); R.last = Math.max(R.last, now);   // a long stall (tab away) is not counted
   while (R.acc >= CFG.dt && !r.over) {
     for (let i = 0; i < 2; i++) if (R.bots[i]) {
       const a = R.bots[i].tick(seen(r, G.m, i));
@@ -78,6 +79,11 @@ function frame(now) {
     stepRound(r, CFG.dt);
     R.acc -= CFG.dt;
   }
+}
+function frame(now) {
+  if (!RUN || !G || G.phase !== "live") return;
+  const R = RUN, r = R.r;
+  now = performance.now(); advance(now);
   for (let i = 0; i < 2; i++) {
     const s = r.sides[i];
     if (s.rate > 0 && now - R.snd[i] > 120) { R.snd[i] = now; FX && FX.play("pour", { pan: i ? 0.6 : -0.6, vol: 0.4 + 0.6 * s.rate / CFG.rmax }); }
@@ -109,7 +115,8 @@ function setHeld(i, on) {
   if (held[i] === on || isCpu(i)) return;
   held[i] = on;
   const pad = $(`.pad[data-side="${i}"]`); if (pad) pad.classList.toggle("held", on);
-  if (!RUN || !G || G.phase !== "live") return;
+  if (!RUN || !G || G.phase !== "live" || RUN.r.over) return;
+  advance(performance.now());
   if (on) { if (press(RUN.r.sides[i])) FX && FX.unlock && FX.unlock(); } else release(RUN.r.sides[i]);
 }
 
