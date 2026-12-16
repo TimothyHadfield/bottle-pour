@@ -12,3 +12,7 @@
 - Cups covered during the round, "Done ✓" per side, reveal phase (covers lift, then ml + point). Bottle 1,500 -> 900 ml, drawn to the cup's scale with 100 ml ticks and a long mark per cupful; bottles drain live.
 - Computers pour blind (own bottle + past reveals only). First try: Easy wasted water (Hard won 99.9%); Easy now paces by its bottle. Arena 4,000: Hard beats Easy 81.0%.
 - New tests seen failing on build 3 first; 18 pass; mutation 17/17; pwa-check 18/18; WebKit screenshots at 393 portrait, landscape, 1440 mid-pour and at the reveal. Port 8765 was taken by another project's server (used 8793).
+
+## 2026-12-16: polish pass (builder, minigames-polish brief)
+- Played it headless; review in `docs/review-2026-12-16.md` (flat reveal, no sense of how close, no record to beat; a puddle could show under a cover).
+- Build 5: fill-up reveal with counting ml, "by N ml" / "Photo finish!", best pour per phone, home line. Tests 19, mutation 21/21, pwa 18/18; no rule/physics change so the arena numbers stand.

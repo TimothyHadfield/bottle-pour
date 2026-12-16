@@ -178,3 +178,23 @@ test("one dry bottle: the game goes on", () => {
   assert.equal(m.over, false);
   assert.equal(newRound(m).sides[0].st, "done");
 });
+
+test("after a round: won by how many ml, and a new best pour only without a spill", () => {
+  const { marginOf, isBest } = Pour;
+  assert.equal(typeof marginOf, "function"); assert.equal(typeof isBest, "function");
+  // real shapes: endRound's hist entries
+  const m = newMatch(), r = newRound(m);
+  r.sides[0].poured = 296.4; r.sides[1].poured = 291.6; r.sides[0].st = r.sides[1].st = "done";
+  endRound(m, r);
+  const last = { ml: r.sides.map((s) => s.poured), spilled: r.sides.map((s) => s.spilled), w: m.hist[0].w };
+  assert.equal(last.w, 0);
+  assert.equal(marginOf(last), 4, "296 vs 292 shown: won by 4 ml");
+  assert.equal(marginOf({ ml: [120, 301], spilled: [false, true], w: 0 }), null, "the other spilled: no margin");
+  assert.equal(marginOf({ ml: [200, 200.2], spilled: [false, false], w: -1 }), null, "no point: no margin");
+  assert.equal(marginOf({ ml: [0, 150], spilled: [false, false], w: 1 }), 150);
+  assert.equal(isBest(0, 250, false), true);
+  assert.equal(isBest(250, 250.4, false), false, "the same whole ml is not a new best");
+  assert.equal(isBest(250, 251, false), true);
+  assert.equal(isBest(250, 320, true), false, "a spill is never a best");
+  assert.equal(isBest(null, 0.3, false), false, "nothing poured is not a best");
+});

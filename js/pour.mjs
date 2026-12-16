@@ -76,6 +76,16 @@ export function shownSide(r, m, i, revealed) {
   };
 }
 
+// ------------------------------------------------------------------ after a round: how close, and records
+// last = { ml: [a, b], spilled: [x, y], w }. How many whole ml the point was won by, or null when there was
+// no point or the loser spilled (then the gap means nothing).
+export function marginOf(last) {
+  if (!last || last.w < 0 || last.spilled[1 - last.w]) return null;
+  return Math.round(last.ml[last.w]) - Math.round(last.ml[1 - last.w]);
+}
+// a new best pour: more whole ml in the cup than the best so far, without spilling
+export const isBest = (prev, ml, spilled) => !spilled && Math.round(ml) > Math.max(0, prev || 0);
+
 // ------------------------------------------------------------------ the match
 export function newMatch(c = CFG) {
   return { v: 2, bottles: [c.bottle, c.bottle], points: [0, 0], round: 1, hist: [], over: false, winner: null };

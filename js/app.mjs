@@ -1,5 +1,5 @@
 // Bottle Pour: the page. Setup, the two-sided table, the computer, results, odds, settings.
-import { CFG, EMPTY, newMatch, newRound, stepRound, press, release, endRound, dribbleOf, shownSide } from "./pour.mjs";
+import { CFG, EMPTY, newMatch, newRound, stepRound, press, release, endRound, dribbleOf, shownSide, marginOf, isBest } from "./pour.mjs";
 import { makeBot, seen, LEVELS, LEVEL_NAME } from "./bots.mjs";
 import { STRENGTH } from "./strength-data.mjs";
 
@@ -22,6 +22,7 @@ if (!["two", "cpu"].includes(settings.mode)) settings.mode = "two";
 if (!LEVEL_NAME[settings.level]) settings.level = "easy";
 if (!Array.isArray(settings.names)) settings.names = ["", ""];
 const saveSettings = () => store.set("pour:settings", settings);
+const bestPour = () => +store.get("pour:best", 0) || 0;          // most ml in a cup without spilling, on this phone
 const buzz = (p) => { if (settings.buzz && navigator.vibrate) try { navigator.vibrate(p); } catch (e) { /* not supported */ } };
 
 if (FX && FX.define) FX.define("pour", (k) => {
@@ -93,18 +94,39 @@ function frame(now) {
   if (r.over) finishRound(); else R.raf = requestAnimationFrame(frame);
 }
 function stopLoop() { if (RUN && RUN.raf) cancelAnimationFrame(RUN.raf); }
-// both have finished (or time ran out): score it now, show it after the covers lift together
-const LIFT_AT = 450, SHOW_AT = 1150;
+// both have finished (or time ran out): score it now, show it after the covers lift together.
+// The covers lift, then both cups fill up side by side (the ml count up with them), so the bigger pour
+// is the one still rising at the end; a spill runs over the brim as it passes the top.
+const LIFT_AT = 450, FILL_MS = 900, SHOW_AT = LIFT_AT + FILL_MS + 150;
+const easeOut = (f) => 1 - (1 - f) * (1 - f);
+function fillShown(i) {                                         // ml shown in cup i during the fill-up
+  if (!RUN || !RUN.fill0 || !G.last) return null;
+  const f = Math.min(1, (performance.now() - RUN.fill0) / FILL_MS), full = Math.max(...G.last.ml, 1);
+  return Math.min(G.last.ml[i], full * easeOut(f));            // the same speed on both sides: the smaller stops first
+}
 function finishRound() {
   const r = RUN.r, m = G.m, my = gen;
+  const prevBest = bestPour();
   const w = endRound(m, r);
   G.last = { ml: r.sides.map((s) => s.poured), spilled: r.sides.map((s) => s.spilled), w };
   G.timeUp = r.t >= CFG.limit;
+  // a new best pour on this phone (people only, never the computer)
+  const nb = [0, 1].filter((i) => !isCpu(i) && isBest(prevBest, G.last.ml[i], G.last.spilled[i]));
+  G.best = nb.length ? nb.reduce((a, b) => (G.last.ml[b] > G.last.ml[a] ? b : a)) : -1;
+  if (G.best >= 0) store.set("pour:best", Math.round(G.last.ml[G.best]));
   G.phase = "reveal"; saveGame(); renderGame();
   setTimeout(() => {
     if (my !== gen || !G || G.phase !== "reveal") return;
-    RUN.lifted = true; updatePad(0); updatePad(1);
-    G.last.spilled.forEach((sp, i) => { if (sp) { FX && FX.play("splash", { pan: i ? 0.6 : -0.6 }); if (!isCpu(i)) buzz([30, 40, 30]); } });
+    RUN.lifted = true; RUN.fill0 = performance.now(); updatePad(0); updatePad(1);
+    FX && FX.play("pour", { vol: 0.5 });
+    const splashed = [false, false];
+    const step = () => {
+      if (my !== gen || !G || G.phase !== "reveal") return;
+      drawScenes(); drawDone();
+      G.last.spilled.forEach((sp, i) => { if (sp && !splashed[i] && fillShown(i) >= CFG.cap) { splashed[i] = true; FX && FX.play("splash", { pan: i ? 0.6 : -0.6 }); if (!isCpu(i)) buzz([30, 40, 30]); } });
+      if (performance.now() - RUN.fill0 < FILL_MS + 30) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }, LIFT_AT);
   setTimeout(() => {
     if (my !== gen || !G || G.phase !== "reveal") return;
@@ -229,10 +251,11 @@ function drawScene(i, v) {
 const revealed = () => G.phase === "reveal" || G.phase === "result" || G.phase === "over";
 const covered = () => G.phase === "count" || G.phase === "live" || (G.phase === "reveal" && !(RUN && RUN.lifted));
 function drawScenes() {
-  const r = RUN && RUN.r, open = revealed();
+  const r = RUN && RUN.r, open = revealed() && !covered();       // nothing of a cup (not even a puddle) until the covers lift
   for (let i = 0; i < 2; i++) {
     const v = shownSide(r, G.m, i, open);
     if (open && !v.cup && G.last) v.cup = { ml: G.last.ml[i], spilled: G.last.spilled[i] };   // after a reload
+    if (open && G.phase === "reveal" && v.cup) { const s = fillShown(i); if (s != null) v.cup = { ml: s, spilled: v.cup.spilled && s >= CFG.cap }; }
     drawScene(i, v);
   }
 }
@@ -246,16 +269,23 @@ function phaseText() {
   if (G.phase === "reveal") return G.timeUp ? "Time! Lifting the cups" : "Both done! Lifting the cups";
   const w = G.last ? G.last.w : -1;
   if (G.phase === "over") return m.winner < 0 ? "Draw" : (G.mode === "cpu" && m.winner === 0 ? "You win!" : nm[m.winner] + " wins!");
-  if (w < 0) return G.last && G.last.spilled.every(Boolean) ? "Both spilled: no point" : "No point";
-  return "Point to " + (G.mode === "cpu" && w === 0 ? "you" : nm[w]);
+  if (w < 0) return G.last && G.last.spilled.every(Boolean) ? "Both spilled: no point" : G.last && !G.last.spilled.some(Boolean) && Math.round(G.last.ml[0]) > 0 ? "Dead level: no point" : "No point";
+  const who = G.mode === "cpu" && w === 0 ? "you" : nm[w], by = G.last ? marginOf(G.last) : null;
+  if (by == null) return "Point to " + who + (G.last && G.last.spilled[1 - w] ? " · spill" : "");
+  return by <= 5 ? `Photo finish! ${G.mode === "cpu" && w === 0 ? "You" : nm[w]} by ${by} ml` : `Point to ${who} · by ${by} ml`;
 }
 function drawPhase() { const p = $(".phase"); if (p) p.textContent = phaseText(); }
 const DONE = "Done ✓";
 function resHTML(i) {
+  if (G.phase === "reveal" && RUN && RUN.fill0 && G.last) {    // counting up with the water
+    const s = fillShown(i);
+    return G.last.spilled[i] && s >= CFG.cap ? "Spilled!" : ml(s);
+  }
   if ((G.phase === "live" || G.phase === "reveal") && RUN) return shownSide(RUN.r, G.m, i, false).done ? DONE : "";
   if (!(G.phase === "result" || G.phase === "over") || !G.last) return "";
   const plus = G.last.w === i ? `<span class="plus">+1</span>` : "";
-  return G.last.spilled[i] ? `Spilled!${plus}` : `${ml(G.last.ml[i])}${plus}`;
+  const best = G.best === i ? `<span class="best">Best pour!</span>` : "";
+  return G.last.spilled[i] ? `Spilled!${plus}` : `${ml(G.last.ml[i])}${plus}${best}`;
 }
 // the pads are built once per game and then only updated, so a finger held on one is never cut off
 function padHTML(i) {
@@ -313,12 +343,14 @@ function renderSetup() {
   const v = $("#v-play"), cpu = settings.mode === "cpu";
   v.innerHTML = `<div class="setup">
     <div class="hero"><img src="icon.svg" alt=""><h1>Bottle Pour</h1></div>
+    <p class="tagline">Pour the most without spilling. Your bottle has to last the whole game.</p>
     <div class="lbl-row"><span class="label">Play</span><button class="q" data-act="rules" aria-label="Rules">?</button></div>
     <div class="seg"><button data-mode="two" aria-pressed="${!cpu}">2 players</button><button data-mode="cpu" aria-pressed="${cpu}">Vs computer</button></div>
     ${cpu ? `<div class="lbl-row"><span class="label">Computer</span><button class="q" data-pop="${esc(levelBlurb())}" aria-label="How strong is it?">?</button></div>
     <div class="seg">${LEVELS.map((l) => `<button data-level="${l.id}" aria-pressed="${settings.level === l.id}">${l.name}</button>`).join("")}</div>`
     : `<div class="names">${[0, 1].map((i) => `<input class="txt" data-name="${i}" maxlength="12" placeholder="Player ${i + 1}" value="${esc(settings.names[i] || "")}" aria-label="Name of player ${i + 1}">`).join("")}</div>`}
     <div class="starts"><button class="btn big warm" data-act="play">Play<span class="sub">${cpu ? "you on the left" : "phone flat between you"}</span></button></div>
+    ${bestPour() ? `<div class="muted small center">Best pour: <b class="good">${bestPour()} ml</b> of ${CFG.cap}</div>` : ""}
     <div class="links"><button class="btn small ghost" data-act="rules">Rules</button><a class="btn small ghost" href="../">All games</a></div>
   </div>`;
 }

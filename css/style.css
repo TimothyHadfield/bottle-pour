@@ -188,3 +188,9 @@ table.nums td b { color: var(--accent-warm); }
   .hint { bottom: 28px; }
 }
 @media (prefers-reduced-motion: reduce) { .bottle-g, .sleeve-g { transition: none; } .big-msg span { animation: none; } }
+
+/* polish 2026-12-16: best pour, the home line */
+.res { position: relative; }
+.res .best { position: absolute; left: 0; right: 0; bottom: 100%; font-size: 12px; font-weight: 800; color: var(--good); letter-spacing: .04em; text-transform: uppercase; }
+.tagline { margin: -4px 0 2px; text-align: center; color: var(--muted); font-size: 13.5px; }
+.center { text-align: center; }

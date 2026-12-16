@@ -1,7 +1,13 @@
 # Bottle Pour: progress
 
 ## START HERE
-Built 2026-12-16 by one builder from the manager's brief (`Code Projects/manager-data/briefs/pour-game-brief-2026-12-16.md`). **Build 4** (Settings shows "Build 4"): hidden cups + 900 ml bottle drawn to scale (Tim 2026-12-16, see "Build 4" below).
+Built 2026-12-16 by one builder from the manager's brief (`Code Projects/manager-data/briefs/pour-game-brief-2026-12-16.md`). **Build 5** (Settings shows "Build 5"): polish pass (brief `manager-data/briefs/minigames-polish-brief-2026-12-16.md`, review `docs/review-2026-12-16.md`) on top of build 4 (hidden cups + 900 ml bottle).
+
+## Build 5 (2026-12-16, polish pass; no rule or physics change, arena not rerun)
+- **Fill-up reveal**: covers lift at 0.45 s, then both cups fill at the same speed for 0.9 s with the ml counting up (`fillShown`); the smaller stops first; a spill overflows and splashes as it passes the brim. Result at 1.5 s (`SHOW_AT`). Nothing of a cup (also no puddle) is drawn while covered.
+- **How close** in the top line: "Point to Ana · by 23 ml", "Photo finish! Ana by 3 ml" (≤ 5 ml), "Dead level: no point", "Point to Ana · spill" (`marginOf` in pour.mjs).
+- **Best pour** per phone, people only (`pour:best`, `isBest`): "Best pour!" over the ml on a new record; "Best pour: N ml of 300" on the home screen.
+- Home line under the title.
 
 Tim's words for build 4 (verbatim, 2026-12-16): "for the bottle pour, I meant that each pour is hidden until both users are done with their pour and then they are both revealed and the point is given." and "also for the bottle pour, the bottle should be a bigger limiting factor than the cup. And the volume in the bottle should be proportional to the volume in the cup so that you have a good idea how much you can fill. using your bottle."
 
@@ -28,6 +34,7 @@ Tim's words for build 4 (verbatim, 2026-12-16): "for the bottle pour, I meant th
 Spills per pour: Easy 2.6%, Hard 0.0%. Also tried 800 ml (1,000 games): about the same (Easy vs Easy dry 35.9%, Hard vs Easy 79.3%); kept 900 so the cup marks line up. Build 3 (1,500 ml, sighted computers): Hard beat Easy 75.0%, Hard vs Hard 71% dry. First blind try kept Easy's old fixed aim (0.45-0.92 cup): it ran dry in ~4 rounds and Hard won 99.9%, so Easy now paces by its bottle.
 
 ## Checks run (all 2026-12-16)
+- Build 5: `npm test` 19 pass (new: margin + best pour, seen failing on the build-4 pour.mjs). Mutation check 21/21 (4 new). `pwa-check` 18/18. Headless play at 393 and 1440 (2-player rounds with a spill, a whole game vs Hard): fill-up mid-way, result with "Best pour!", home with the best, no console errors, no sideways overflow.
 - Build 4: `npm test` 18 pass. The 2 new tests (screen shows no cup mid-round; computer's `seen()` unchanged when both cups or the other bottle change) were run on the build-3 code first: both failed, the other 16 passed. Mutation check 17/17. `pwa-check` 18/18 (build 4). Headless WebKit script (iPhone 15 393 portrait, iPhone 15 landscape, 1440x900): mid-pour no cup water drawn on either side, covers on (opacity 1), bottles draining, "Done ✓" on the side that let go (2-player); reveal then ml + point; no console errors, no sideways overflow, no page scroll. Odds and Rules looked at at 393.
 - Build 3: `npm test`: 16 pass. `node tools/mutation-check.mjs`: 17 of 17 rule breaks caught (spill, exact-full, tie to the ml, both spill, empty bottle, first to 5, dry-bottle end and draw, one dry bottle, dribble, ramp, time limit, bottle carried over). Two breaks were missed at first; tests added for them and seen to catch them.
 - `node tools/pwa-check.mjs` (WebKit 393): 18/18, builds 2 and 3.
@@ -52,6 +59,7 @@ Spills per pour: Easy 2.6%, Hard 0.0%. Also tried 800 ml (1,000 games): about th
 5. A spill against an empty cup (someone who didn't pour) is 0 against 0: no point.
 6. Level names Easy / Hard; the computer always sits on the right.
 7. Tabs Play / Odds / Settings like Yacht; player colours amber (left) and blue (right); icon (bottle pouring into a cup).
+10. (build 5) Fill-up reveal 0.9 s (result now at 1.5 s instead of 1.15 s); "Photo finish" at 5 ml or less; best pour counts people only, per phone; home line wording.
 
 ## Cut
 - `_profile` game log (optional in the brief), online friend rooms.

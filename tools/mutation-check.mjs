@@ -24,6 +24,10 @@ const BREAKS = [
   ["no ramp", "c.r0 + (c.rmax - c.r0) * Math.min(1, held / c.ramp)", "c.rmax"],
   ["no time limit", "if (r.t >= c.limit)", "if (r.t >= c.limit * 100)"],
   ["bottle not carried over", "m.bottles = r.sides.map((s) => Math.max(0, s.bottle));", ""],
+  ["margin despite the loser's spill", "if (!last || last.w < 0 || last.spilled[1 - last.w]) return null;", "if (!last || last.w < 0) return null;"],
+  ["margin on raw ml", "return Math.round(last.ml[last.w]) - Math.round(last.ml[1 - last.w]);", "return last.ml[last.w] - last.ml[1 - last.w];"],
+  ["a spill can be a best", "!spilled && Math.round(ml)", "Math.round(ml)"],
+  ["the same ml is a new best", "Math.round(ml) > Math.max(0, prev || 0)", "Math.round(ml) >= Math.max(0, prev || 0)"],
 ];
 let caught = 0;
 try {
