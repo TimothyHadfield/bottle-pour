@@ -16,3 +16,9 @@
 ## 2026-12-16: polish pass (builder, minigames-polish brief)
 - Played it headless; review in `docs/review-2026-12-16.md` (flat reveal, no sense of how close, no record to beat; a puddle could show under a cover).
 - Build 5: fill-up reveal with counting ml, "by N ml" / "Photo finish!", best pour per phone, home line. Tests 19, mutation 21/21, pwa 18/18; no rule/physics change so the arena numbers stand.
+
+## 2026-12-16: build 7, online mode (builder, minigames-inperson-remote brief)
+- Tim: "for the mini games, could you make each one supported so that you can play in person well and easily, but also a remot option?" Bottle Pour was the only one-phone-only game.
+- Added online play with the `_online` kit (Find players, 2-digit codes), wired like Poison Pick: `js/net.mjs` is the kit game. Each phone pours its own side; pours are sealed (SHA-256 lock first, open after both are locked), so even the host's browser never holds the other amount before its own is in. Reveal is the same fill-up on both phones.
+- Home: "Together: one phone" / "Online: your own phones" (shared wording for all 8 mini games), one-line note each.
+- Two-phone test on the real project passed a whole game (secrecy mid-pour checked, reload after locking in kept the pour, Play again). Tests 28, mutation 30/30, pwa 18/18.

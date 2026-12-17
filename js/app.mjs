@@ -1,7 +1,12 @@
-// Bottle Pour: the page. Setup, the two-sided table, the computer, results, odds, settings.
+// Bottle Pour: the page. Setup, the two-sided table, the computer, online rooms, results, odds, settings.
+// The online room is the shared kit js/online.js (loaded only when someone opens Online or comes back to a
+// room); the online game itself is js/net.mjs. Online, this phone's own side is always on the left.
 import { CFG, EMPTY, newMatch, newRound, stepRound, press, release, endRound, dribbleOf, shownSide, marginOf, isBest } from "./pour.mjs";
 import { makeBot, seen, LEVELS, LEVEL_NAME } from "./bots.mjs";
 import { STRENGTH } from "./strength-data.mjs";
+import { game as netGame, sealPour, openAction, persp, perspLast } from "./net.mjs";
+
+const ONLINE_URL = "./online.js?v=9e5f984d";   // node _online/tools/stamp.mjs
 
 const FX = window.FX;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -16,9 +21,10 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } },
   del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } },
 };
-const SET_DEF = { mode: "two", level: "easy", names: ["", ""], buzz: true };
+const SET_DEF = { mode: "two", level: "easy", names: ["", ""], buzz: true, netName: "" };
 const settings = Object.assign({}, SET_DEF, store.get("pour:settings", {}));
-if (!["two", "cpu"].includes(settings.mode)) settings.mode = "two";
+if (!["two", "cpu", "net"].includes(settings.mode)) settings.mode = "two";
+if (!["two", "cpu"].includes(settings.one)) settings.one = settings.mode === "cpu" ? "cpu" : "two";   // the last one-phone choice
 if (!LEVEL_NAME[settings.level]) settings.level = "easy";
 if (!Array.isArray(settings.names)) settings.names = ["", ""];
 const saveSettings = () => store.set("pour:settings", settings);
@@ -33,10 +39,14 @@ if (FX && FX.define) FX.define("pour", (k) => {
 // ------------------------------------------------------------------ game holder
 // G: { gid, mode, level, names, m (match), phase: ready | count | live | reveal | result | over }
 // RUN: the round being played (not saved: a reload mid-round replays that round with the same bottles)
+// Online: G is rebuilt from the room's snapshot (mode "net", seat = my seat, me on the left); NET holds the room.
 let G = null, RUN = null, tab = "play", gen = 0;
 const isCpu = (i) => !!G && G.mode === "cpu" && i === 1;
+const isNet = () => !!G && G.mode === "net";
+// a side this phone doesn't pour for and can't see mid-round: the computer, or the other phone online
+const theirs = (i) => i === 1 && !!G && (G.mode === "cpu" || G.mode === "net");
 const savedPhase = (p) => (p === "count" || p === "live" ? "ready" : p === "reveal" ? (G.m.over ? "over" : "result") : p);
-function saveGame() { if (G) store.set("pour:game", { ...G, phase: savedPhase(G.phase) }); }
+function saveGame() { if (G && !isNet()) store.set("pour:game", { ...G, phase: savedPhase(G.phase) }); }
 
 function startGame() {
   gen++; stopLoop(); RUN = null;
@@ -51,8 +61,14 @@ function quitGame() { gen++; stopLoop(); RUN = null; G = null; store.del("pour:g
 const held = [false, false];
 function startRound() {
   if (!G || G.m.over || G.phase === "count" || G.phase === "live" || G.phase === "reveal") return;
+  if (isNet()) return netReady();
+  beginPour();
+}
+// 3-2-1, Pour! On one phone both sides; online only this phone's side (the other phone pours its own)
+function beginPour() {
   const my = ++gen;
   RUN = { r: newRound(G.m), bots: [0, 1].map((i) => (isCpu(i) ? makeBot(G.level) : null)), acc: 0, last: 0, raf: 0, snd: [0, 0], lifted: false };
+  if (isNet()) RUN.r.sides[1].st = "done";                    // the other phone's pour isn't run here
   RUN.bots.forEach((b) => b && b.round());
   G.phase = "count"; renderGame();
   let n = 3;
@@ -61,7 +77,8 @@ function startRound() {
     if (n > 0) { bigMsg(String(n)); FX && FX.play("tick"); n--; setTimeout(tick, 750); return; }
     bigMsg("Pour!", "go"); FX && FX.play("turn"); buzz(25);
     G.phase = "live";
-    for (let i = 0; i < 2; i++) if (held[i] && !isCpu(i)) press(RUN.r.sides[i]);
+    for (let i = 0; i < 2; i++) if (held[i] && !theirs(i)) press(RUN.r.sides[i]);
+    if (isNet()) netKeepLive();
     renderGame();
     RUN.last = performance.now(); RUN.raf = requestAnimationFrame(frame);
     setTimeout(() => { if (my === gen) bigMsg(""); }, 650);
@@ -92,9 +109,10 @@ function frame(now) {
   now = performance.now(); advance(now);
   for (let i = 0; i < 2; i++) {
     const s = r.sides[i];
-    if (s.rate > 0 && !isCpu(i) && now - R.snd[i] > 120) { R.snd[i] = now; FX && FX.play("pour", { pan: i ? 0.6 : -0.6, vol: 0.4 + 0.6 * s.rate / CFG.rmax }); }
+    if (s.rate > 0 && !theirs(i) && now - R.snd[i] > 120) { R.snd[i] = now; FX && FX.play("pour", { pan: i ? 0.6 : -0.6, vol: 0.4 + 0.6 * s.rate / CFG.rmax }); }
   }
   drawScenes(); drawPhase(); drawDone();
+  if (isNet() && !r.over && now - (R.kept || 0) > 200) netKeepLive();
   if (r.over) finishRound(); else R.raf = requestAnimationFrame(frame);
 }
 function stopLoop() { if (RUN && RUN.raf) cancelAnimationFrame(RUN.raf); }
@@ -109,13 +127,19 @@ function fillShown(i) {                                         // ml shown in c
   return Math.min(G.last.ml[i], full * easeOut(f));            // the same speed on both sides: the smaller stops first
 }
 function finishRound() {
-  const r = RUN.r, m = G.m, my = gen;
+  if (isNet()) return netFinish();
+  const r = RUN.r, m = G.m;
   const prevBest = bestPour();
   const w = endRound(m, r);
   G.last = { ml: r.sides.map((s) => s.poured), spilled: r.sides.map((s) => s.spilled), w };
   G.timeUp = r.t >= CFG.limit;
-  // a new best pour on this phone (people only, never the computer)
-  const nb = [0, 1].filter((i) => !isCpu(i) && isBest(prevBest, G.last.ml[i], G.last.spilled[i]));
+  runReveal(prevBest);
+}
+// the cups are scored (G.m, G.last set): lift the covers together and fill both cups up side by side
+function runReveal(prevBest) {
+  const m = G.m, w = G.last.w, my = gen;
+  // a new best pour on this phone (people only, never the computer or the other phone)
+  const nb = [0, 1].filter((i) => !theirs(i) && isBest(prevBest, G.last.ml[i], G.last.spilled[i]));
   G.best = nb.length ? nb.reduce((a, b) => (G.last.ml[b] > G.last.ml[a] ? b : a)) : -1;
   if (G.best >= 0) store.set("pour:best", Math.round(G.last.ml[G.best]));
   G.phase = "reveal"; saveGame(); renderGame();
@@ -127,7 +151,7 @@ function finishRound() {
     const step = () => {
       if (my !== gen || !G || G.phase !== "reveal") return;
       drawScenes(); drawDone();
-      G.last.spilled.forEach((sp, i) => { if (sp && !splashed[i] && fillShown(i) >= CFG.cap) { splashed[i] = true; FX && FX.play("splash", { pan: i ? 0.6 : -0.6 }); if (!isCpu(i)) buzz([30, 40, 30]); } });
+      G.last.spilled.forEach((sp, i) => { if (sp && !splashed[i] && fillShown(i) >= CFG.cap) { splashed[i] = true; FX && FX.play("splash", { pan: i ? 0.6 : -0.6 }); if (!theirs(i)) buzz([30, 40, 30]); } });
       if (performance.now() - RUN.fill0 < FILL_MS + 30) requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
@@ -139,7 +163,7 @@ function finishRound() {
     renderGame();
     if (m.over) setTimeout(() => {
       if (my !== gen || !G || !G.m.over) return;
-      const iWon = G.mode === "cpu" ? m.winner === 0 : m.winner >= 0;
+      const iWon = G.mode !== "two" ? m.winner === 0 : m.winner >= 0;
       FX && FX.play(iWon ? "win" : "lose"); FX && FX.celebrate && FX.celebrate({ kind: iWon ? "win" : "lose" });
       openResults();
     }, 900);
@@ -154,12 +178,158 @@ function drawDone() {
   }
 }
 function setHeld(i, on) {
-  if (held[i] === on || isCpu(i)) return;
+  if (held[i] === on || theirs(i)) return;
   held[i] = on;
   const pad = $(`.pad[data-side="${i}"]`); if (pad) pad.classList.toggle("held", on);
   if (!RUN || !G || G.phase !== "live" || RUN.r.over) return;
   advance(performance.now());
   if (on) { if (press(RUN.r.sides[i])) FX && FX.unlock && FX.unlock(); } else release(RUN.r.sides[i]);
+  if (isNet()) netKeepLive();
+}
+
+// ------------------------------------------------------------------ online (the shared kit + js/net.mjs)
+// Each phone pours its own side with the same physics. When its pour is over it sends only a sealed lock;
+// once both are locked each phone opens its pour and the host scores it. Then both phones play the same
+// fill-up reveal from the room's result. This phone's pour is kept in localStorage under the round's key
+// (while pouring, and sealed after), so a reload can't pour the round again or lose a sealed pour.
+const NET = { room: null, loading: null, snap: null, busy: false, msg: "", shownK: 0, sentOpen: "" };
+const netOn = () => !!(NET.snap && ["lobby", "joining", "playing", "finished"].includes(NET.snap.status));
+const netPlaying = (s = NET.snap) => !!(s && (s.status === "playing" || s.status === "finished") && s.pub);
+const flip2 = (a, me) => (me === 1 ? [a[1], a[0]] : a.slice());
+const roundKey = (s = NET.snap) => `pour:net:${s.code}:${s.pub.gameNo}:${s.pub.m.round}`;
+function loadNet() {
+  if (NET.room) return Promise.resolve(NET.room);
+  if (!NET.loading) NET.loading = import(ONLINE_URL).then((mod) => {
+    const r = mod.createOnline({ game: netGame, gameId: "bottle-pour", botDelayMs: 900 });
+    r.on("change", onSnap);
+    r.on("error", (msg) => toast(typeof msg === "string" ? msg : (msg && msg.message) || "Online error"));
+    NET.room = r; return r;
+  }).catch((e) => { NET.loading = null; throw e; });
+  return NET.loading;
+}
+function onSnap(s) {
+  NET.snap = s;
+  if (["none", "closed", "left"].includes(s.status)) {
+    if (isNet()) { gen++; stopLoop(); RUN = null; G = null; }
+    NET.snap = null;
+    if (s.status === "closed") toast("The room was closed.");
+    return rerender();
+  }
+  if (!netPlaying(s)) { if (isNet()) { gen++; stopLoop(); RUN = null; G = null; } return rerender(); }
+  const p = s.pub, me = s.mySeat, gid = "net:" + s.code + ":" + p.gameNo;
+  if (!isNet() || G.gid !== gid) {                             // just arrived (or Play again): no old reveal replayed
+    gen++; stopLoop(); RUN = null; closeSheet();
+    G = { gid, mode: "net", seat: me, code: s.code, m: persp(p.m, me), last: perspLast(p.last, me), best: -1,
+      phase: p.phase === "over" ? "over" : p.last ? "result" : "ready", names: flip2(p.names, me), ready: [false, false], locked: [false, false] };
+    NET.shownK = p.last ? p.last.k : 0;
+    if (tab === "play") renderGame();
+  }
+  netSync();
+}
+function netSync() {
+  const s = NET.snap, p = s.pub, me = s.mySeat;
+  G.names = flip2(p.names, me); G.ready = flip2(p.ready, me); G.locked = flip2(p.locked, me);
+  const busy = G.phase === "count" || G.phase === "live" || G.phase === "reveal";
+  // a new result: both cups are in, play the reveal (unless this phone is mid-reveal: it catches up after)
+  if (p.last && p.last.k > NET.shownK && G.phase !== "reveal") {
+    NET.shownK = p.last.k; stopLoop();
+    const prevBest = bestPour();
+    RUN = { r: null, lifted: false };                          // cups and bottles now come from the room's result
+    G.m = persp(p.m, me); G.last = perspLast(p.last, me); G.timeUp = false;
+    store.del(roundKeyOf(p.last.k));
+    if (tab === "play") runReveal(prevBest); else { G.phase = G.m.over ? "over" : "result"; }
+    return;
+  }
+  if (busy) { if (G.phase === "live") drawDone(); if (tab === "play" && G.phase !== "live") { drawPhase(); } return; }
+  const key = roundKey(), kept = store.get(key, null);
+  if (p.phase === "pour" && !p.locked[me]) {
+    if (kept && (kept.secret || kept.live)) return netLock(kept);   // a reload mid-pour: what was poured stands
+    if (G.phase === "ready" || G.phase === "result") { G.m = persp(p.m, me); return beginPour(); }
+  }
+  if ((p.phase === "pour" || p.phase === "open") && p.locked[me] && G.phase !== "sent") { G.phase = "sent"; }
+  if (p.phase === "open" && p.locked[me] && !p.opened[me] && NET.sentOpen !== key) {
+    NET.sentOpen = key;
+    netAct(kept && kept.secret ? openAction(kept.secret) : { t: "void" });
+  }
+  if (p.phase === "over" && G.phase !== "over") { G.m = persp(p.m, me); G.phase = "over"; }
+  if (tab === "play") renderGame();
+}
+const roundKeyOf = (k) => `pour:net:${NET.snap.code}:${NET.snap.pub.gameNo}:${k}`;   // hist.length k = round k
+// while pouring: keep what is in the cup so far, so a reload can't pour this round again
+function netKeepLive() {
+  if (!RUN || !RUN.r || !NET.snap) return;
+  RUN.kept = performance.now();
+  const sd = RUN.r.sides[0];
+  if (sd.held > 0 || sd.poured > 0) store.set(roundKey(), { live: { ml: sd.poured, sp: sd.spilled } });
+}
+// this phone's pour is over: seal it and send only the lock
+function netFinish() {
+  const sd = RUN.r.sides[0];
+  netLock({ live: { ml: sd.poured, sp: sd.spilled } });
+}
+function netLock(kept) {
+  const key = roundKey();
+  let sec = kept.secret, lock = kept.lock;
+  if (!sec) {
+    const salt = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+    const sealed = sealPour(kept.live.ml, kept.live.sp, salt); sec = sealed.secret; lock = sealed.lock;
+    store.set(key, { secret: sec, lock });
+  }
+  NET.mine = { ml: sec.ml, sp: sec.sp };
+  G.phase = "sent"; stopLoop();
+  if (tab === "play") renderGame();
+  netAct(lock);
+}
+function netReady() {
+  if (!NET.room || G.ready[0]) return;
+  G.ready[0] = true; FX && FX.unlock && FX.unlock();
+  if (tab === "play") { $(".actions").innerHTML = actionsHTML(); drawPhase(); }
+  netAct({ t: "ready" });
+}
+function rerender() { if (tab === "play") renderPlay(); else if (tab === "settings") renderSettings(); }
+async function netGo(kind) {
+  if (NET.busy) return;
+  const name = (($("#netName") || {}).value || "").trim().slice(0, 12) || "Player";
+  settings.netName = name; saveSettings();
+  const code = (($("#netCode") || {}).value || "").replace(/[\s-]/g, "").toUpperCase();
+  if (kind === "join" && !/^([0-9]{2}|[A-Z0-9]{4,8})$/.test(code)) { NET.msg = "Type the room code."; renderSetup(); return; }
+  NET.busy = true; NET.msg = ""; renderSetup();
+  let r;
+  try {
+    const o = await loadNet();
+    r = kind === "create" ? await o.createRoom({ name, seats: ["human", "empty"], options: {} }) : await o.joinRoom(code, name);
+  } catch (e) { r = { ok: false, message: "Online play couldn't load. Check your internet and try again." }; }
+  NET.busy = false;
+  if (!r.ok) NET.msg = r.message || "That didn't work. Try again.";
+  rerender();
+}
+// "Find players" (shared kit): lists rooms waiting for a player; a tap types the code and presses Join.
+let findWired = false;
+function wireFind() {
+  if (findWired) return;
+  findWired = true;
+  import(ONLINE_URL).then((mod) => mod.findPlayers({ online: loadNet, code: "#netCode", join: '[data-act="netjoin"]', create: '[data-act="netcreate"]' }))
+    .catch(() => { findWired = false; });
+}
+async function netAct(a) {
+  if (!NET.room) return;
+  const r = await NET.room.act(a);
+  if (!r.ok) {
+    if (r.message && !r.stale) toast(r.message);
+    if (a.t === "ready" && isNet()) { G.ready[0] = false; NET.snap && netPlaying() && netSync(); }
+    if (a.t === "open" || a.t === "void") NET.sentOpen = "";
+  }
+}
+function netLeave() {
+  const r = NET.room; NET.snap = null; NET.shownK = 0; NET.sentOpen = "";
+  if (isNet()) { gen++; stopLoop(); RUN = null; G = null; }
+  if (r) r.leave();
+  closeSheet(); setTab("play");
+}
+let toastT = 0;
+function toast(t) {
+  let el = $(".toast"); if (!el) { el = document.createElement("div"); el.className = "toast"; el.setAttribute("role", "status"); document.body.appendChild(el); }
+  el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, 2600);
 }
 
 // ------------------------------------------------------------------ drawing one side (cup and bottle)
@@ -253,11 +423,11 @@ function drawScene(i, v) {
   k("puddle").setAttribute("rx", (spilled ? 26 + 22 * Math.min(1, (poured - CFG.cap) / 120) : 0).toFixed(1));
 }
 const revealed = () => G.phase === "reveal" || G.phase === "result" || G.phase === "over";
-const covered = () => G.phase === "count" || G.phase === "live" || (G.phase === "reveal" && !(RUN && RUN.lifted));
+const covered = () => G.phase === "count" || G.phase === "live" || G.phase === "sent" || (G.phase === "reveal" && !(RUN && RUN.lifted));
 function drawScenes() {
   const r = RUN && RUN.r, open = revealed() && !covered();       // nothing of a cup (not even a puddle) until the covers lift
   for (let i = 0; i < 2; i++) {
-    const v = shownSide(r, G.m, i, open, isCpu(i) && !open);
+    const v = shownSide(r, G.m, i, open, theirs(i) && !open);
     if (open && !v.cup && G.last) v.cup = { ml: G.last.ml[i], spilled: G.last.spilled[i] };   // after a reload
     if (open && G.phase === "reveal" && v.cup) { const s = fillShown(i); if (s != null) v.cup = { ml: s, spilled: v.cup.spilled && s >= CFG.cap }; }
     drawScene(i, v);
@@ -266,17 +436,18 @@ function drawScenes() {
 
 // ------------------------------------------------------------------ the table
 function phaseText() {
-  const m = G.m, nm = G.names;
-  if (G.phase === "ready") return m.hist.length ? "Cups emptied" : "First to " + CFG.win;
+  const m = G.m, nm = G.names, solo = G.mode !== "two";       // vs computer and online: "you" is the left side
+  if (G.phase === "ready") return isNet() && G.ready[0] && !G.ready[1] ? `Waiting for ${nm[1]}` : m.hist.length ? "Cups emptied" : "First to " + CFG.win;
   if (G.phase === "count") return "Get ready";
   if (G.phase === "live") { const left = Math.max(0, Math.ceil(CFG.limit - RUN.r.t)); return `Pour! ${left} s`; }
+  if (G.phase === "sent") return G.locked[1] ? "Both done! Lifting the cups" : `Waiting for ${nm[1]}`;
   if (G.phase === "reveal") return G.timeUp ? "Time! Lifting the cups" : "Both done! Lifting the cups";
   const w = G.last ? G.last.w : -1;
-  if (G.phase === "over") return m.winner < 0 ? "Draw" : (G.mode === "cpu" && m.winner === 0 ? "You win!" : nm[m.winner] + " wins!");
+  if (G.phase === "over") return m.winner < 0 ? "Draw" : (solo && m.winner === 0 ? "You win!" : nm[m.winner] + " wins!");
   if (w < 0) return G.last && G.last.spilled.every(Boolean) ? "Both spilled: no point" : G.last && !G.last.spilled.some(Boolean) && Math.round(G.last.ml[0]) > 0 ? "Dead level: no point" : "No point";
-  const who = G.mode === "cpu" && w === 0 ? "you" : nm[w], by = G.last ? marginOf(G.last) : null;
+  const who = solo && w === 0 ? "you" : nm[w], by = G.last ? marginOf(G.last) : null;
   if (by == null) return "Point to " + who + (G.last && G.last.spilled[1 - w] ? " · spill" : "");
-  return by <= 5 ? `Photo finish! ${G.mode === "cpu" && w === 0 ? "You" : nm[w]} by ${by} ml` : `Point to ${who} · by ${by} ml`;
+  return by <= 5 ? `Photo finish! ${solo && w === 0 ? "You" : nm[w]} by ${by} ml` : `Point to ${who} · by ${by} ml`;
 }
 function drawPhase() { const p = $(".phase"); if (p) p.textContent = phaseText(); }
 const DONE = "Done ✓";
@@ -285,7 +456,11 @@ function resHTML(i) {
     const s = fillShown(i);
     return G.last.spilled[i] && s >= CFG.cap ? "Spilled!" : ml(s);
   }
-  if ((G.phase === "live" || G.phase === "reveal") && RUN) return shownSide(RUN.r, G.m, i, false, isCpu(i)).done ? DONE : "";
+  // online: the other phone's "Done" shows only once this side is done too, so it can't steer your pour
+  if (isNet() && i === 1 && (G.phase === "live" || G.phase === "sent")) return G.phase === "sent" && G.locked[1] ? DONE : "";
+  if (isNet() && G.phase === "sent") return i === 0 ? DONE : "";
+  if (isNet() && G.phase === "reveal") return DONE;
+  if ((G.phase === "live" || G.phase === "reveal") && RUN && RUN.r) return shownSide(RUN.r, G.m, i, false, isCpu(i)).done ? DONE : "";
   if (!(G.phase === "result" || G.phase === "over") || !G.last) return "";
   const plus = G.last.w === i ? `<span class="plus">+1</span>` : "";
   const best = G.best === i ? `<span class="best">Best pour!</span>` : "";
@@ -293,7 +468,7 @@ function resHTML(i) {
 }
 // the pads are built once per game and then only updated, so a finger held on one is never cut off
 function padHTML(i) {
-  const cpu = isCpu(i), nm = cpu ? "Computer" : G.names[i];
+  const cpu = theirs(i), nm = isCpu(i) ? "Computer" : G.names[i];
   return `<div class="pad p${i}${cpu ? " cpu" : ""}" data-side="${i}" ${cpu ? "" : `role="button" aria-label="Hold to pour, ${esc(nm)}"`}>
     <div class="who"><span class="nm">${esc(nm)}</span><span class="pips">${Array.from({ length: CFG.win }, () => "<i></i>").join("")}</span></div>
     <div class="bml"></div>
@@ -304,7 +479,7 @@ function padHTML(i) {
 }
 function updatePad(i) {
   const pad = $(`.pad[data-side="${i}"]`); if (!pad) return;
-  const m = G.m, cpu = isCpu(i), pts = m.points[i], done = G.phase === "result" || G.phase === "over";
+  const m = G.m, cpu = theirs(i), pts = m.points[i], done = G.phase === "result" || G.phase === "over";
   pad.classList.toggle("held", held[i] && !cpu);
   pad.classList.toggle("covered", covered());
   pad.classList.toggle("won", done && !!G.last && G.last.w === i);
@@ -318,6 +493,14 @@ function updatePad(i) {
 }
 function actionsHTML() {
   const m = G.m;
+  if (isNet()) {
+    const them = esc(G.names[1]);
+    if ((G.phase === "ready" || G.phase === "result") && G.ready[0]) return `<div class="wait">Waiting for ${them} to start…</div>`;
+    if (G.phase === "ready") return `<button class="btn big warm" data-act="go">Start round ${m.round}<span class="sub">${G.ready[1] ? them + " is ready" : "starts when you're both in"}</span></button>`;
+    if (G.phase === "result") return `<button class="btn big warm" data-act="go">Next round<span class="sub">${G.ready[1] ? them + " is ready" : "round " + m.round}</span></button>`;
+    if (G.phase === "sent") return `<div class="wait">Your pour is in · waiting for ${them}</div>`;
+    if (G.phase === "over") return `<button class="btn big" data-act="results">Results</button><button class="btn big warm" data-act="again">Play again</button>`;
+  }
   if (G.phase === "ready") return `<button class="btn big warm" data-act="go">Start round ${m.round}<span class="sub">3-2-1, then hold your side</span></button>`;
   if (G.phase === "count" || G.phase === "live") return `<div class="wait">Hold to pour · let go to stop</div>`;
   if (G.phase === "reveal") return `<div class="wait">Lifting the cups…</div>`;
@@ -343,20 +526,46 @@ function renderGame() {
 function bigMsg(t, cls) { const b = $("#bigMsg"); if (b) b.innerHTML = t ? `<span class="${cls || ""}">${esc(t)}</span>` : ""; }
 
 // ------------------------------------------------------------------ setup screen
+// Two ways to play, worded the same in every mini game: "Together: one phone" and "Online: your own phones"
 function renderSetup() {
-  const v = $("#v-play"), cpu = settings.mode === "cpu";
-  v.innerHTML = `<div class="setup">
-    <div class="hero"><img src="icon.svg" alt=""><h1>Bottle Pour</h1></div>
-    <p class="tagline">Pour the most without spilling. Your bottle has to last the whole game.</p>
-    <div class="lbl-row"><span class="label">Play</span><button class="q" data-act="rules" aria-label="Rules">?</button></div>
-    <div class="seg"><button data-mode="two" aria-pressed="${!cpu}">2 players</button><button data-mode="cpu" aria-pressed="${cpu}">Vs computer</button></div>
+  const v = $("#v-play"), net = settings.mode === "net", cpu = settings.mode === "cpu";
+  const s = NET.snap, inRoom = s && (s.status === "lobby" || s.status === "joining");
+  let body;
+  if (inRoom) body = lobbyHTML(s);
+  else if (net) body = netFormHTML();
+  else body = `<div class="seg"><button data-mode="two" aria-pressed="${!cpu}">2 players</button><button data-mode="cpu" aria-pressed="${cpu}">Vs computer</button></div>
     ${cpu ? `<div class="lbl-row"><span class="label">Computer</span><button class="q" data-pop="${esc(levelBlurb())}" aria-label="How strong is it?">?</button></div>
     <div class="seg">${LEVELS.map((l) => `<button data-level="${l.id}" aria-pressed="${settings.level === l.id}">${l.name}</button>`).join("")}</div>`
     : `<div class="names">${[0, 1].map((i) => `<input class="txt" data-name="${i}" maxlength="12" placeholder="Player ${i + 1}" value="${esc(settings.names[i] || "")}" aria-label="Name of player ${i + 1}">`).join("")}</div>`}
-    <div class="starts"><button class="btn big warm" data-act="play">Play<span class="sub">${cpu ? "you on the left" : "phone flat between you"}</span></button></div>
-    ${bestPour() ? `<div class="muted small center">Best pour: <b class="good">${bestPour()} ml</b> of ${CFG.cap}</div>` : ""}
+    <div class="starts"><button class="btn big warm" data-act="play">Play<span class="sub">${cpu ? "you on the left" : "phone flat between you"}</span></button></div>`;
+  v.innerHTML = `<div class="setup">
+    <div class="hero"><img src="icon.svg" alt=""><h1>Bottle Pour</h1></div>
+    <p class="tagline">Pour the most without spilling. Your bottle has to last the whole game.</p>
+    ${inRoom ? "" : `<div class="lbl-row"><span class="label">Play</span><button class="q" data-act="rules" aria-label="Rules">?</button></div>
+    <div class="seg ways"><button data-way="one" aria-pressed="${!net}">Together: one phone<span class="sub">Phone flat between you, or the computer</span></button><button data-way="net" aria-pressed="${net}">Online: your own phones<span class="sub">Each pours on their own phone</span></button></div>`}
+    ${body}
+    ${bestPour() && !inRoom ? `<div class="muted small center">Best pour: <b class="good">${bestPour()} ml</b> of ${CFG.cap}</div>` : ""}
     <div class="links"><button class="btn small ghost" data-act="rules">Rules</button><a class="btn small ghost" href="../">All games</a></div>
   </div>`;
+  if ($("#netCode")) wireFind();
+}
+function netFormHTML() {
+  return `<input type="text" class="txt" id="netName" maxlength="12" placeholder="Your name" autocomplete="nickname" value="${esc(settings.netName || "")}" aria-label="Your name">
+    <button class="btn big warm" data-act="netcreate" ${NET.busy ? "disabled" : ""}>Make a room<span class="sub">first to ${CFG.win} · your friend joins with the code</span></button>
+    <div class="row"><input type="text" class="txt grow" id="netCode" maxlength="5" placeholder="Room code" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="Room code">
+    <button class="btn primary" data-act="netjoin" ${NET.busy ? "disabled" : ""}>Join</button></div>
+    ${NET.busy ? `<p class="muted small center">Connecting…</p>` : ""}
+    ${NET.msg ? `<p class="bad small center">${esc(NET.msg)}</p>` : ""}`;
+}
+function lobbyHTML(s) {
+  if (s.status === "joining") return `<p class="muted center">${s.askingHost ? "Waiting for the host to let you in…" : "Joining " + esc(s.code) + "…"}</p><button class="btn" data-act="netleave">Cancel</button>`;
+  const ppl = s.seats.map((q, i) => ({ q, i })).filter((x) => x.q.kind === "human"), n = ppl.length;
+  return `<div class="label center">Room code</div><div class="net-code" id="netCodeShow">${esc(s.code)}</div>
+    <p class="muted small center">Your friend opens Bottle Pour, taps Online and types the code.</p>
+    <div class="lbl-row"><span class="label">In the room · ${n} of 2</span></div>
+    <div class="net-people">${ppl.map((x) => `<span class="pchip${x.i === s.mySeat ? " me" : ""}"><i></i><span>${esc(x.q.name)}${x.q.isHost ? " · host" : ""}</span></span>`).join("")}</div>
+    ${s.isHost ? `<button class="btn big warm" data-act="netstart" ${n >= 2 ? "" : "disabled"}>Start<span class="sub">${n >= 2 ? "first to " + CFG.win : "waiting for 1 more"}</span></button>` : `<p class="muted center">Waiting for the host to start · first to ${CFG.win}</p>`}
+    <button class="btn small ghost" data-act="netleave">Leave</button>`;
 }
 function levelBlurb() {
   const how = "Both pour blind like you: they see their own bottle drop and the cups from past rounds, never a cup mid-pour. Easy guesses roughly how much water it can spare and misreads its bottle. Hard reads its bottle well and plans from how much you poured before and how much water each bottle has left.";
@@ -369,14 +578,14 @@ function renderPlay() { if (G) renderGame(); else renderSetup(); }
 function openResults() {
   if (!G) return;
   const m = G.m, nm = G.names;
-  const title = m.winner < 0 ? "Draw" : G.mode === "cpu" ? (m.winner === 0 ? "You win!" : "The computer wins") : nm[m.winner] + " wins!";
+  const title = m.winner < 0 ? "Draw" : G.mode === "cpu" ? (m.winner === 0 ? "You win!" : "The computer wins") : isNet() && m.winner === 0 ? "You win!" : nm[m.winner] + " wins!";
   const why = Math.max(...m.points) >= CFG.win ? "" : `<p class="muted small">Both bottles ran dry, so most points ${m.winner < 0 ? "is level" : "wins"}.</p>`;
   const rows = m.hist.map((h, k) => `<tr><td>${k + 1}</td>${[0, 1].map((i) => `<td class="${h.w === i ? "" : "muted"}">${h.spilled[i] ? '<span class="bad">spilled</span>' : ml(h.ml[i])}${h.w === i ? " <b>+1</b>" : ""}</td>`).join("")}</tr>`).join("");
   openSheet(`<div class="row"><h3 class="grow">${esc(title)}</h3><button class="btn small" data-act="close">Close</button></div>
     <div class="final"><span class="a">${m.points[0]}</span><span class="d">–</span><span class="b">${m.points[1]}</span></div>
     ${why}
     <table class="nums"><thead><tr><th>Round</th><th>${esc(nm[0])}</th><th>${esc(nm[1])}</th></tr></thead><tbody>${rows}</tbody></table>
-    <div class="row"><button class="btn grow" data-act="close">See the cups</button><button class="btn warm grow" data-act="again">New game</button></div>`);
+    <div class="row"><button class="btn grow" data-act="close">See the cups</button><button class="btn warm grow" data-act="again">${isNet() ? "Play again" : "New game"}</button></div>`);
 }
 function renderOdds() {
   const S = STRENGTH;
@@ -406,7 +615,7 @@ function renderSettings() {
     <span class="label">Sound and motion</span><div id="fxset"></div>
     <span class="label">More</span>
     <div class="row wrap"><button class="btn small" data-act="rules">Rules</button><a class="btn small" href="../">All games</a></div>
-    ${G && !G.m.over ? `<button class="btn danger" data-act="quit">Quit this game</button>` : ""}
+    ${netOn() ? `<button class="btn danger" data-act="netleave">Leave the room</button>` : G && !G.m.over ? `<button class="btn danger" data-act="quit">Quit this game</button>` : ""}
     <span class="muted small">Build ${esc(BUILD)}</span>
   </div>`;
   if (FX && FX.renderSettings) FX.renderSettings($("#fxset"));
@@ -438,6 +647,7 @@ function openRules() {
     <li>When both have let go, the covers lift together. Most water in the cup wins the point. <b>Spill over and you score nothing.</b> Same amount: no point.</li>
     <li>The bottle holds only ${(CFG.bottle / CFG.cap).toFixed(0)} cups and has to last the whole game. What you pour is gone.</li>
     <li><b>First to ${CFG.win} points wins.</b> If both bottles run dry first, most points wins.</li></ul>
+    <p><b>Online:</b> one player makes a room, the other joins with its 2-digit code (or Find players). Each holds their own phone to pour; your cup is on the left. Neither phone learns the other pour until both are in.</p>
     <p class="small muted">On a laptop: hold A (left) and L (right). A round ends when both have let go, or after ${CFG.limit} seconds.</p>`);
 }
 
@@ -453,7 +663,7 @@ function setTab(t) {
 const fingers = [new Set(), new Set()];
 document.addEventListener("pointerdown", (e) => {
   const pad = e.target.closest(".pad[data-side]"); if (!pad || !G) return;
-  const i = +pad.dataset.side; if (isCpu(i)) return;
+  const i = +pad.dataset.side; if (theirs(i)) return;
   e.preventDefault();
   try { pad.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
   fingers[i].add(e.pointerId); setHeld(i, true);
@@ -464,17 +674,18 @@ document.addEventListener("pointercancel", lift);
 document.addEventListener("contextmenu", (e) => { if (e.target.closest(".pad")) e.preventDefault(); });
 const KEY = { a: 0, l: 1 };
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.id === "netCode") { e.preventDefault(); netGo("join"); return; }
   if (e.target.closest && e.target.closest("input, textarea")) return;
   if (e.key === "Escape") { closePop(); closeSheet(); return; }
   if (!G || tab !== "play" || $(".sheet-back")) return;
   let i = KEY[e.key.toLowerCase()];
-  if (e.key === " " && G.mode === "cpu") i = 0;
+  if (e.key === " " && G.mode !== "two") i = 0;
   if (i != null) { e.preventDefault(); if (!e.repeat) setHeld(i, true); return; }
   if (e.key === "Enter") { const b = $("[data-act=go]"); if (b) { e.preventDefault(); b.click(); } }
 });
 document.addEventListener("keyup", (e) => {
   let i = KEY[(e.key || "").toLowerCase()];
-  if (e.key === " " && G && G.mode === "cpu") i = 0;
+  if (e.key === " " && G && G.mode !== "two") i = 0;
   if (i != null) setHeld(i, false);
 });
 document.addEventListener("visibilitychange", () => { if (document.hidden) { fingers.forEach((f) => f.clear()); setHeld(0, false); setHeld(1, false); } });
@@ -483,7 +694,8 @@ document.addEventListener("click", (e) => {
   if (q) { e.stopPropagation(); if (popEl && popEl._for === q) { closePop(); return; } openPop(q, q.dataset.pop); popEl._for = q; return; }
   closePop();
   const tb = e.target.closest("#tabs [data-tab]"); if (tb) { setTab(tb.dataset.tab); return; }
-  const md = e.target.closest("[data-mode]"); if (md) { settings.mode = md.dataset.mode; saveSettings(); renderSetup(); return; }
+  const wy = e.target.closest("[data-way]"); if (wy) { settings.mode = wy.dataset.way === "net" ? "net" : settings.one; NET.msg = ""; saveSettings(); renderSetup(); return; }
+  const md = e.target.closest("[data-mode]"); if (md) { settings.mode = settings.one = md.dataset.mode; saveSettings(); renderSetup(); return; }
   const lv = e.target.closest("[data-level]"); if (lv) { settings.level = lv.dataset.level; saveSettings(); renderSetup(); return; }
   const b = e.target.closest("[data-act]"); if (!b || b.disabled) return;
   const a = b.dataset.act;
@@ -492,8 +704,12 @@ document.addEventListener("click", (e) => {
   else if (a === "play") { startGame(); }
   else if (a === "go") startRound();
   else if (a === "results") openResults();
-  else if (a === "again") { closeSheet(); G = null; store.del("pour:game"); renderSetup(); }
+  else if (a === "again") { closeSheet(); if (isNet()) { b.disabled = true; netAct({ t: "again" }); return; } G = null; store.del("pour:game"); renderSetup(); }
   else if (a === "quit") quitGame();
+  else if (a === "netcreate") netGo("create");
+  else if (a === "netjoin") netGo("join");
+  else if (a === "netleave") netLeave();
+  else if (a === "netstart") { if (NET.room) NET.room.start().then((r) => { if (!r.ok) toast(r.message); }); }
 });
 document.addEventListener("input", (e) => { const n = e.target.closest("[data-name]"); if (n) { settings.names[+n.dataset.name] = n.value.slice(0, 12); saveSettings(); } });
 document.addEventListener("change", (e) => { if (e.target.id === "setBuzz") { settings.buzz = e.target.checked; saveSettings(); if (settings.buzz) buzz(30); } });
@@ -505,7 +721,9 @@ function boot() {
   if (saved && saved.m && saved.m.v === 2 && Array.isArray(saved.m.bottles) && Array.isArray(saved.names)) G = saved;
   else store.del("pour:game");
   setTab("play");
-  if (window.PWA) PWA.safeToReload = () => (!G || G.m.over) && !$(".sheet-back") && !(document.activeElement && document.activeElement.closest && document.activeElement.closest("input"));
-  window.PourApp = { get G() { return G; }, get RUN() { return RUN; }, settings, setHeld };
+  // back into the room after a reload (loads the kit only if this browser was in one)
+  try { if (localStorage.getItem("online.bottle-pour")) loadNet().then((o) => o.resume()).catch(() => {}); } catch (e) { /* no storage */ }
+  if (window.PWA) PWA.safeToReload = () => !netOn() && (!G || G.m.over) && !$(".sheet-back") && !(document.activeElement && document.activeElement.closest && document.activeElement.closest("input"));
+  window.PourApp = { get G() { return G; }, get RUN() { return RUN; }, get snap() { return NET.snap; }, get mine() { return NET.mine; }, settings, setHeld };
 }
 boot();

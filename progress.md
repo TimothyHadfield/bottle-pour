@@ -1,7 +1,15 @@
 # Bottle Pour: progress
 
 ## START HERE
-Built 2026-12-16 by one builder from the manager's brief (`Code Projects/manager-data/briefs/pour-game-brief-2026-12-16.md`). **Build 5** (Settings shows "Build 5"): polish pass (brief `manager-data/briefs/minigames-polish-brief-2026-12-16.md`, review `docs/review-2026-12-16.md`) on top of build 4 (hidden cups + 900 ml bottle).
+Built 2026-12-16 by one builder from the manager's brief (`Code Projects/manager-data/briefs/pour-game-brief-2026-12-16.md`). **Build 7** (Settings shows "Build 7"): online mode (brief `manager-data/briefs/minigames-inperson-remote-brief-2026-12-16.md`) on top of build 6 (blind computer), build 5 (polish) and build 4 (hidden cups + 900 ml bottle).
+
+## Build 7 (2026-12-16): online, each on your own phone
+Tim (verbatim): "for the mini games, could you make each one supported so that you can play in person well and easily, but also a remot option?"
+- **Home**: two choices, the shared wording for all 8 mini games: **"Together: one phone"** (note "Phone flat between you, or the computer"; then 2 players / Vs computer as before) and **"Online: your own phones"** (note "Each pours on their own phone"; then name, Make a room, Find players, code + Join). `settings.mode` = two | cpu | net, `settings.one` remembers the last one-phone choice.
+- **Online** (`js/net.mjs`, kit `js/online.js` stamp 9e5f984d, gameId `bottle-pour`): lobby like Poison Pick. Each round both tap Start round; when both are in, both phones run 3-2-1 and each pours its own side (left on every phone; your own bottle drains live, both cups covered, the other bottle stays at the round's start like the computer's). The other side's "Done ✓" shows only once you are done too.
+- **Fairness**: the pour is computed on the phone from its own hold (same physics, fixed steps), so lag can't change it. The phone sends only a lock = SHA-256 of "ml|spill|salt"; once both are locked each phone sends ml + salt, the host checks it against the lock and scores with `endRound` only when both are open. publicView carries flags only (ready / locked / opened), never an amount before the result. A pour must fit the bottle and over 300 ml must be a spill. A lost sealed pour ("void") counts as a spill and costs a cupful, so not opening never pays.
+- **Reload**: the pour so far is kept in localStorage (`pour:net:<code>:<game>:<round>`) while pouring and sealed after, so a reload mid-pour locks in what was poured (no re-pour), and a reload after locking still opens it. Away player (kit, 60 s offline): a computer pours a blind 0.45-0.85 cup for them, never presses Play again.
+- Rules sheet has an Online paragraph; Settings shows "Leave the room" while in one.
 
 ## Build 6 (2026-12-16): computer's pour 100% blind
 Tim (verbatim): "with the bottle pour game, we shouldn't even be able to see how much water the computer puts in. it should be a 100% blind reveal by the end."
@@ -41,6 +49,7 @@ Tim's words for build 4 (verbatim, 2026-12-16): "for the bottle pour, I meant th
 Spills per pour: Easy 2.6%, Hard 0.0%. Also tried 800 ml (1,000 games): about the same (Easy vs Easy dry 35.9%, Hard vs Easy 79.3%); kept 900 so the cup marks line up. Build 3 (1,500 ml, sighted computers): Hard beat Easy 75.0%, Hard vs Hard 71% dry. First blind try kept Easy's old fixed aim (0.45-0.92 cup): it ran dry in ~4 rounds and Hard won 99.9%, so Easy now paces by its bottle.
 
 ## Checks run (all 2026-12-16)
+- Build 7: `npm test` 28 pass (8 new in `tests/net.test.mjs`: SHA-256 vectors, no amount visible to the other seat after a lock or a single open, open must match the lock, bottle/spill limits, every lock/open order gives the same game and equals the one-phone result, void, stand-in plays a game, left/right flip). Secrecy and hash-check tests seen failing with those parts broken; `node tools/mutation-check.mjs` 30/30 (9 online breaks). `pwa-check` 18/18 (build 7). `node tests/two-browsers.mjs` (WebKit 393, real th-board-games, local serve): whole game to 5-0, Find players one-tap join, own side on the left, mid-pour the host's snapshot/G/screen held no trace of the friend's locked amount and its cup was covered and undrawn, same result on both = each phone's own pour, friend reload after locking stayed in, Play again, no page errors, no sideways scroll. One-phone regression script (393 + 1440): 2 players and vs computer rounds, home and online form fit without scrolling, no errors.
 - Build 5: `npm test` 19 pass (new: margin + best pour, seen failing on the build-4 pour.mjs). Mutation check 21/21 (4 new). `pwa-check` 18/18. Headless play at 393 and 1440 (2-player rounds with a spill, a whole game vs Hard): fill-up mid-way, result with "Best pour!", home with the best, no console errors, no sideways overflow.
 - Build 4: `npm test` 18 pass. The 2 new tests (screen shows no cup mid-round; computer's `seen()` unchanged when both cups or the other bottle change) were run on the build-3 code first: both failed, the other 16 passed. Mutation check 17/17. `pwa-check` 18/18 (build 4). Headless WebKit script (iPhone 15 393 portrait, iPhone 15 landscape, 1440x900): mid-pour no cup water drawn on either side, covers on (opacity 1), bottles draining, "Done ✓" on the side that let go (2-player); reveal then ml + point; no console errors, no sideways overflow, no page scroll. Odds and Rules looked at at 393.
 - Build 3: `npm test`: 16 pass. `node tools/mutation-check.mjs`: 17 of 17 rule breaks caught (spill, exact-full, tie to the ml, both spill, empty bottle, first to 5, dry-bottle end and draw, one dry bottle, dribble, ramp, time limit, bottle carried over). Two breaks were missed at first; tests added for them and seen to catch them.
@@ -51,6 +60,7 @@ Spills per pour: Easy 2.6%, Hard 0.0%. Also tried 800 ml (1,000 games): about th
 - Live build 2: a whole 2-player game played by script, no errors; live build 3 checked after push (see chat.md).
 
 ## NOT verified
+- Build 7 online: two real phones; real network lag (lag-safety is by design + the order test, not measured with a slowed network); a modified client can still send any legal amount (the host can't re-run someone else's finger); the away-player computer stand-in on the live project; landscape online.
 - A real iPhone: multi-touch with two real thumbs, long-press callouts, the feel of the pour speed and dribble, sound. iPhones don't let web pages vibrate (navigator.vibrate is missing in Safari), so vibration is Android only.
 - Real people's game length (the 6-9 rounds figure is computer against computer).
 - Home-screen install.
@@ -66,10 +76,11 @@ Spills per pour: Easy 2.6%, Hard 0.0%. Also tried 800 ml (1,000 games): about th
 5. A spill against an empty cup (someone who didn't pour) is 0 against 0: no point.
 6. Level names Easy / Hard; the computer always sits on the right.
 7. Tabs Play / Odds / Settings like Yacht; player colours amber (left) and blue (right); icon (bottle pouring into a cup).
+11. (build 7) Home wording "Together: one phone" / "Online: your own phones" with notes "Phone flat between you, or the computer" / "Each pours on their own phone". Online: both tap Start round each round; the other's bottle stays hidden until the reveal (like the computer); their "Done ✓" only after you're done; a lost sealed pour = spill + a cupful gone.
 10. (build 5) Fill-up reveal 0.9 s (result now at 1.5 s instead of 1.15 s); "Photo finish" at 5 ml or less; best pour counts people only, per phone; home line wording.
 
 ## Cut
-- `_profile` game log (optional in the brief), online friend rooms.
+- `_profile` game log (optional in the brief). (Online rooms were cut at first, added in build 7.)
 
 ## Standing instructions
 - Kit files are unchanged copies (list in CLAUDE.md).
@@ -80,6 +91,7 @@ Spills per pour: Easy 2.6%, Hard 0.0%. Also tried 800 ml (1,000 games): about th
 - The parent folder is not a repo: run git only inside `Bottle_Pour` (or its worktree).
 - The game screen's pads are built once per game and only updated after that (`updatePad`): rebuilding them mid-round would cut off a finger that is down.
 - `advance()` must run before every press/let-go (setHeld) so timing doesn't depend on the frame rate.
+- Online, G is in "me on the left" order (`persp`/`perspLast` flip seat 1); the pads are built once per G, so names must be set when G is made, not after. A room snapshot arriving mid-pour or mid-reveal must not rebuild G or RUN (`netSync` returns early).
 - `PWA.safeToReload` is true only with no game or a finished game (the kit's check expects mid-game = not safe).
 - Headless WebKit on this laptop sometimes draws at about 5 frames a second; timing tests must compare held time against poured ml, not assume 60 fps.
 
