@@ -15,10 +15,11 @@ const bad = [], ok = (c, t) => { console.log((c ? "ok   " : "FAIL ") + t); if (!
 const b = await pw[engine].launch();
 const dev = { ...pw.devices["iPhone 15"], viewport: { width: 393, height: 659 } };
 if (engine !== "webkit") delete dev.isMobile;
-const noise = (t) => /access control checks|Fetch API cannot load|due to access control/.test(t);
+// WebKit logs Firestore's own retried channel requests as resource errors; they are network noise, not page errors
+const noise = (t) => /access control checks|Fetch API cannot load|due to access control|Failed sending data to the peer|rewinding of the data stream/.test(t);
 const mk = async (tag) => {
   const ctx = await b.newContext(dev), page = await ctx.newPage(); page.setDefaultTimeout(30000);
-  const errs = []; page.on("pageerror", (e) => { if (!noise(e.message)) errs.push(e.message); }); page.on("console", (m) => { if (m.type() === "error" && !noise(m.text())) errs.push(m.text()); });
+  const errs = []; page.on("pageerror", (e) => { if (!noise(e.message)) errs.push(e.message); }); page.on("console", (m) => { if (m.type() === "error" && !noise(m.text())) errs.push(m.text()); if (m.type() === "warning" && /Bottle Pour/.test(m.text())) console.log("     (" + tag + ") " + m.text()); });
   await page.goto(url); await page.waitForFunction(() => window.PourApp); return { page, errs, tag };
 };
 const shot = (p, n) => (out ? p.page.screenshot({ path: path.join(out, `${p.tag}-${n}.png`) }) : null);

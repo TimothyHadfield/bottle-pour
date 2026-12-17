@@ -311,9 +311,23 @@ function wireFind() {
   import(ONLINE_URL).then((mod) => mod.findPlayers({ online: loadNet, code: "#netCode", join: '[data-act="netjoin"]', create: '[data-act="netcreate"]' }))
     .catch(() => { findWired = false; });
 }
-async function netAct(a) {
+// is this round move still owed by this phone? (a slow or one-update-behind send is tried again)
+function stillOwed(a) {
+  const s = NET.snap; if (!netPlaying(s)) return false;
+  const p = s.pub, me = s.mySeat;
+  if (a.t === "ready") return p.phase === "ready" && !p.ready[me];
+  if (a.t === "lock") return p.phase === "pour" && !p.locked[me];
+  if (a.t === "open" || a.t === "void") return p.phase === "open" && !p.opened[me];
+  return false;
+}
+async function netAct(a, tries = 0) {
   if (!NET.room) return;
   const r = await NET.room.act(a);
+  if (!r.ok && tries < 4 && stillOwed(a)) {
+    console.warn("Bottle Pour: online move sent again:", a.t, r.message || "");
+    setTimeout(() => { if (stillOwed(a)) netAct(a, tries + 1); }, 700 * (tries + 1));
+    return;
+  }
   if (!r.ok) {
     if (r.message && !r.stale) toast(r.message);
     if (a.t === "ready" && isNet()) { G.ready[0] = false; NET.snap && netPlaying() && netSync(); }
