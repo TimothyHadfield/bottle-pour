@@ -527,7 +527,7 @@ function renderGame() {
   const game = $(".game", v);
   if (!game || game.dataset.gid !== String(G.gid)) {
     v.innerHTML = `<div class="game" data-gid="${G.gid}">
-      <div class="topbar"><span class="rnd">Round<b></b></span><span class="phase"></span><button class="q" data-act="rules" aria-label="Rules">?</button></div>
+      <div class="topbar"><a class="hub" href="../" aria-label="All games"><img src="icon.svg" alt=""></a><span class="rnd">Round<b></b></span><span class="phase"></span><button class="q" data-act="rules" aria-label="Rules">?</button></div>
       <div class="field">${padHTML(0)}${padHTML(1)}<div class="big-msg" id="bigMsg"></div></div>
       <div class="actions"></div>
     </div>`;
@@ -554,7 +554,7 @@ function renderSetup() {
     : `<div class="names">${[0, 1].map((i) => `<input class="txt" data-name="${i}" maxlength="12" placeholder="Player ${i + 1}" value="${esc(settings.names[i] || "")}" aria-label="Name of player ${i + 1}">`).join("")}</div>`}
     <div class="starts"><button class="btn big warm" data-act="play">Play<span class="sub">${cpu ? "you on the left" : "phone flat between you"}</span></button></div>`;
   v.innerHTML = `<div class="setup">
-    <div class="hero"><img src="icon.svg" alt=""><h1>Bottle Pour</h1></div>
+    <div class="hero"><a class="hub" href="../" aria-label="All games"><img src="icon.svg" alt=""></a><img src="icon.svg" alt=""><h1>Bottle Pour</h1></div>
     <p class="tagline">Pour the most without spilling. Your bottle has to last the whole game.</p>
     ${inRoom ? "" : `<div class="lbl-row"><span class="label">Play</span><button class="q" data-act="rules" aria-label="Rules">?</button></div>
     <div class="seg ways"><button data-way="one" aria-pressed="${!net}">Together: one phone<span class="sub">Phone flat between you, or the computer</span></button><button data-way="net" aria-pressed="${net}">Online: your own phones<span class="sub">Each pours on their own phone</span></button></div>`}
