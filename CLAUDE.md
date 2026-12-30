@@ -8,4 +8,5 @@ Read progress.md first. Tim's global rules and Code Projects/CLAUDE.md apply. Ti
 - Shared kit copies are UNCHANGED copies: js/online.js, js/fx.js, js/pwa.js, sw.js, tools/make-icons.mjs, tools/pwa-check.mjs. Don't edit them here; update from the kit. online.js is loaded as `online.js?v=<stamp>` (`node _online/tools/stamp.mjs`).
 - Online: shared kit `_online`, Firestore `th-board-games`, gameId `bottle-pour`; `js/net.mjs` is the kit-shaped game (sealed pours: lock = SHA-256, then open). `node tests/two-browsers.mjs <url>` = two phones on the real project (throwaway room). Never write to live Firestore from unit tests.
 - A physics or rule constant change (cup, bottle, flow, dribble, time limit) means re-running the arena.
+- `js/back.mjs` = the phone's Back button, `tests/back-ui.mjs` its check (`node tests/back-ui.mjs`): the same two files in all 8 mini games, so change them everywhere together.
 - Bump `data-version` on the pwa.js script tag in index.html (and the ?v= on css/js) on every deploy that changes files.

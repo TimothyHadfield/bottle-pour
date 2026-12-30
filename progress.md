@@ -1,6 +1,12 @@
 # Bottle Pour: progress
 
 ## START HERE
+**Live now: build 9 (2026-12-30), a fix from a new-user test.** Older build notes follow.
+- **Back button** (`js/back.mjs`, the same file in all 8 mini games): the phone's Back closes what is open one layer at a time (rules, Odds, Settings) and asks "Quit this game?" / "Leave the room?" instead of leaving the site. `wireBack()` in app.mjs lists the layers: a new panel needs a line there. Together / Online on the home screen is a switch, not a layer.
+- Letter tails (g, p, y) on the small button lines are no longer cut.
+- Checks: new `tests/back-ui.mjs` 32 (fails on build 8), `npm test`, mutation. Not run: the real-Firestore test; Back in a live room on two real phones.
+- **Tim's calls (plainest built):** the two questions' wording.
+
 Built 2026-12-16 by one builder from the manager's brief (`Code Projects/manager-data/briefs/pour-game-brief-2026-12-16.md`). **Build 8** (Settings shows "Build 8"; build 8 = build 7 + online round moves sent again up to 4 times if a send fails, found when the first live two-phone run stalled at a Next round): online mode (brief `manager-data/briefs/minigames-inperson-remote-brief-2026-12-16.md`) on top of build 6 (blind computer), build 5 (polish) and build 4 (hidden cups + 900 ml bottle).
 
 ## Build 7 (2026-12-16): online, each on your own phone

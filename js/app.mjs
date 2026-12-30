@@ -5,6 +5,7 @@ import { CFG, EMPTY, newMatch, newRound, stepRound, press, release, endRound, dr
 import { makeBot, seen, LEVELS, LEVEL_NAME } from "./bots.mjs";
 import { STRENGTH } from "./strength-data.mjs";
 import { game as netGame, sealPour, openAction, persp, perspLast } from "./net.mjs";
+import { backButton, panels, askHTML } from "./back.mjs";
 
 const ONLINE_URL = "./online.js?v=9e5f984d";   // node _online/tools/stamp.mjs
 
@@ -728,13 +729,26 @@ document.addEventListener("click", (e) => {
 document.addEventListener("input", (e) => { const n = e.target.closest("[data-name]"); if (n) { settings.names[+n.dataset.name] = n.value.slice(0, 12); saveSettings(); } });
 document.addEventListener("change", (e) => { if (e.target.id === "setBuzz") { settings.buzz = e.target.checked; saveSettings(); if (settings.buzz) buzz(30); } });
 
+// ------------------------------------------------------------------ the phone's Back button
+function askLeave() {
+  if (netOn()) openSheet(askHTML("Leave the room?", "Leave", "netleave"));
+  else if (G.m.over) quitGame();
+  else openSheet(askHTML("Quit this game?", "Quit", "quit"));
+}
+function wireBack() {
+  backButton([
+    ...panels({ closeSheet, tab: () => tab, setTab }),
+    [() => G || netOn(), askLeave],
+  ]);
+}
+
 // ------------------------------------------------------------------ boot
 function boot() {
   if (FX) FX.init({ game: "bottle-pour", accent: "#f0b354" });
   const saved = store.get("pour:game", null);
   if (saved && saved.m && saved.m.v === 2 && Array.isArray(saved.m.bottles) && Array.isArray(saved.names)) G = saved;
   else store.del("pour:game");
-  setTab("play");
+  setTab("play"); wireBack();
   // back into the room after a reload (loads the kit only if this browser was in one)
   try { if (localStorage.getItem("online.bottle-pour")) loadNet().then((o) => o.resume()).catch(() => {}); } catch (e) { /* no storage */ }
   if (window.PWA) PWA.safeToReload = () => !netOn() && (!G || G.m.over) && !$(".sheet-back") && !(document.activeElement && document.activeElement.closest && document.activeElement.closest("input"));

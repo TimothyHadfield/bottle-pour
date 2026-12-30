@@ -47,7 +47,7 @@ nav.tabs .brand { display: none; }
 .btn.ghost { background: transparent; }
 .btn.small { min-height: 36px; padding: 0 12px; font-size: 13.5px; border-radius: 8px; }
 .btn.big { min-height: 54px; font-size: 19px; font-weight: 850; letter-spacing: .01em; flex-direction: column; gap: 0; line-height: 1.1; border-radius: 14px; min-width: 0; }
-.btn .sub { font-size: 12.5px; font-weight: 600; letter-spacing: 0; opacity: .78; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.btn .sub { padding-bottom: .16em; font-size: 12.5px; font-weight: 600; letter-spacing: 0; opacity: .78; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .seg { display: flex; gap: 6px; }
 .seg button { flex: 1; min-height: 40px; background: var(--bg-soft); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; font-weight: 650; font-size: 14px; padding: 4px 6px; }
 .seg button[aria-pressed="true"] { background: rgba(240,179,84,.14); border-color: var(--accent-warm); color: var(--accent-warm); }

@@ -22,3 +22,6 @@
 - Added online play with the `_online` kit (Find players, 2-digit codes), wired like Poison Pick: `js/net.mjs` is the kit game. Each phone pours its own side; pours are sealed (SHA-256 lock first, open after both are locked), so even the host's browser never holds the other amount before its own is in. Reveal is the same fill-up on both phones.
 - Home: "Together: one phone" / "Online: your own phones" (shared wording for all 8 mini games), one-line note each.
 - Two-phone test on the real project passed a whole game (secrecy mid-pour checked, reload after locking in kept the pour, Play again). Tests 28, mutation 30/30, pwa 18/18.
+
+## 2026-12-30: new-user fix, build 9 (builder, manager's brief)
+- Asked: Back left the site while a panel or a game was open. Fixed; `js/back.mjs` and `tests/back-ui.mjs` are the same files in all 8 mini games.
