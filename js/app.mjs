@@ -7,7 +7,7 @@ import { STRENGTH } from "./strength-data.mjs";
 import { game as netGame, sealPour, openAction, persp, perspLast } from "./net.mjs";
 import { backButton, panels, askHTML } from "./back.mjs";
 
-const ONLINE_URL = "./online.js?v=b68202f2";   // node _online/tools/stamp.mjs
+const ONLINE_URL = "./online.js?v=e980ca45";   // node _online/tools/stamp.mjs
 
 const FX = window.FX;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -193,7 +193,7 @@ function setHeld(i, on) {
 // once both are locked each phone opens its pour and the host scores it. Then both phones play the same
 // fill-up reveal from the room's result. This phone's pour is kept in localStorage under the round's key
 // (while pouring, and sealed after), so a reload can't pour the round again or lose a sealed pour.
-const NET = { room: null, loading: null, snap: null, busy: false, msg: "", shownK: 0, sentOpen: "" };
+const NET = { room: null, loading: null, snap: null, busy: false, joining: false, msg: "", shownK: 0, sentOpen: "" };
 const netOn = () => !!(NET.snap && ["lobby", "joining", "playing", "finished"].includes(NET.snap.status));
 const netPlaying = (s = NET.snap) => !!(s && (s.status === "playing" || s.status === "finished") && s.pub);
 const flip2 = (a, me) => (me === 1 ? [a[1], a[0]] : a.slice());
@@ -294,14 +294,15 @@ async function netGo(kind) {
   settings.netName = name; saveSettings();
   const code = (($("#netCode") || {}).value || "").replace(/[\s-]/g, "").toUpperCase();
   if (kind === "join" && !/^([0-9]{2}|[A-Z0-9]{4,8})$/.test(code)) { NET.msg = "Type the room code."; renderSetup(); return; }
-  NET.busy = true; NET.msg = ""; renderSetup();
+  NET.busy = true; NET.joining = kind === "join"; NET.msg = ""; renderSetup();
   let r;
   try {
     const o = await loadNet();
-    r = kind === "create" ? await o.createRoom({ name, seats: ["human", "empty"], options: {} }) : await o.joinRoom(code, name);
+    r = kind === "create" ? await o.createRoom({ name, seats: ["human", "empty"], options: {} })
+      : !NET.joining ? { ok: false, left: true } : await o.joinRoom(code, name);   // called off while the kit was loading
   } catch (e) { r = { ok: false, message: "Online play couldn't load. Check your internet and try again." }; }
-  NET.busy = false;
-  if (!r.ok) NET.msg = r.message || "That didn't work. Try again.";
+  NET.busy = NET.joining = false;
+  if (!r.ok && !r.left) NET.msg = r.message || "That didn't work. Try again.";   // left = went away before the host answered
   rerender();
 }
 // "Find players" (shared kit): lists rooms waiting for a player; a tap types the code and presses Join.
@@ -336,6 +337,7 @@ async function netAct(a, tries = 0) {
   }
 }
 function netLeave() {
+  if (NET.joining) NET.busy = NET.joining = false;   // the form can be used again at once
   const r = NET.room; NET.snap = null; NET.shownK = 0; NET.sentOpen = "";
   if (isNet()) { gen++; stopLoop(); RUN = null; G = null; }
   if (r) r.leave();
@@ -709,7 +711,7 @@ document.addEventListener("click", (e) => {
   if (q) { e.stopPropagation(); if (popEl && popEl._for === q) { closePop(); return; } openPop(q, q.dataset.pop); popEl._for = q; return; }
   closePop();
   const tb = e.target.closest("#tabs [data-tab]"); if (tb) { setTab(tb.dataset.tab); return; }
-  const wy = e.target.closest("[data-way]"); if (wy) { settings.mode = wy.dataset.way === "net" ? "net" : settings.one; NET.msg = ""; saveSettings(); renderSetup(); return; }
+  const wy = e.target.closest("[data-way]"); if (wy) { if (NET.joining) netLeave(); settings.mode = wy.dataset.way === "net" ? "net" : settings.one; NET.msg = ""; saveSettings(); renderSetup(); return; }
   const md = e.target.closest("[data-mode]"); if (md) { settings.mode = settings.one = md.dataset.mode; saveSettings(); renderSetup(); return; }
   const lv = e.target.closest("[data-level]"); if (lv) { settings.level = lv.dataset.level; saveSettings(); renderSetup(); return; }
   const b = e.target.closest("[data-act]"); if (!b || b.disabled) return;
@@ -731,14 +733,15 @@ document.addEventListener("change", (e) => { if (e.target.id === "setBuzz") { se
 
 // ------------------------------------------------------------------ the phone's Back button
 function askLeave() {
-  if (netOn()) openSheet(askHTML("Leave the room?", "Leave", "netleave"));
+  if (NET.joining) netLeave();                       // Back while joining: call it off
+  else if (netOn()) openSheet(askHTML("Leave the room?", "Leave", "netleave"));
   else if (G.m.over) quitGame();
   else openSheet(askHTML("Quit this game?", "Quit", "quit"));
 }
 function wireBack() {
   backButton([
     ...panels({ closeSheet, tab: () => tab, setTab }),
-    [() => G || netOn(), askLeave],
+    [() => G || netOn() || NET.joining, askLeave],
   ]);
 }
 
