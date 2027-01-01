@@ -25,3 +25,6 @@
 
 ## 2026-12-30: new-user fix, build 9 (builder, manager's brief)
 - Asked: Back left the site while a panel or a game was open. Fixed; `js/back.mjs` and `tests/back-ui.mjs` are the same files in all 8 mini games.
+
+## 2027-01-01: shared kits, build 16 (builder rollout-C)
+- online e980ca45, fx 1.0.4; Back calls off a join in progress, no message after leaving one.

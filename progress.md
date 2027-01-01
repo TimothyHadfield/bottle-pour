@@ -1,7 +1,8 @@
 # Bottle Pour: progress
 
 ## START HERE
-**Live now: build 9 (2026-12-30), a fix from a new-user test.** Older build notes follow.
+**Live now: build 16 (2027-01-01), the current shared kits** (online e980ca45, fx 1.0.4). Back, or switching to Together, calls off a join that is still waiting for the host, and leaving it says nothing. Checks: `manager-data/briefs/kit-rollout-2026-12-31.md`.
+**Build 9 (2026-12-30), a fix from a new-user test.** Older build notes follow.
 - **Back button** (`js/back.mjs`, the same file in all 8 mini games): the phone's Back closes what is open one layer at a time (rules, Odds, Settings) and asks "Quit this game?" / "Leave the room?" instead of leaving the site. `wireBack()` in app.mjs lists the layers: a new panel needs a line there. Together / Online on the home screen is a switch, not a layer.
 - Letter tails (g, p, y) on the small button lines are no longer cut.
 - Checks: new `tests/back-ui.mjs` 32 (fails on build 8), `npm test`, mutation. Not run: the real-Firestore test; Back in a live room on two real phones.
