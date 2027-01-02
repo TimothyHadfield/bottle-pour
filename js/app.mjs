@@ -208,6 +208,14 @@ function loadNet() {
   }).catch((e) => { NET.loading = null; throw e; });
   return NET.loading;
 }
+// A browser makes a click only when press and release land on the same button. News from the room redraws the lobby,
+// so news that lands between the two would take the button away and lose the tap: that redraw waits for the finger.
+const PRESS = { down: false, timer: 0, wait: null };
+const afterTap = (fn) => { if (PRESS.down) PRESS.wait = fn; else fn(); };
+const pressEnds = (ms) => { clearTimeout(PRESS.timer); PRESS.timer = setTimeout(() => { const fn = PRESS.wait; PRESS.down = false; PRESS.wait = null; if (fn) fn(); }, ms); };
+window.addEventListener("pointerdown", (e) => { if (e.isPrimary && !e.button && e.target.closest("button")) { PRESS.down = true; pressEnds(3000); } }, true);   // a resting finger: 3 s at most
+window.addEventListener("pointerup", () => { if (PRESS.down) pressEnds(400); }, true);   // the click comes within this, or not at all
+for (const t of ["pointercancel", "click"]) window.addEventListener(t, () => { if (PRESS.down) pressEnds(0); }, true);
 function onSnap(s) {
   NET.snap = s;
   if (["none", "closed", "left"].includes(s.status)) {
@@ -216,7 +224,7 @@ function onSnap(s) {
     if (s.status === "closed") toast("The room was closed.");
     return rerender();
   }
-  if (!netPlaying(s)) { if (isNet()) { gen++; stopLoop(); RUN = null; G = null; } return rerender(); }
+  if (!netPlaying(s)) { if (isNet()) { gen++; stopLoop(); RUN = null; G = null; } return afterTap(rerender); }
   const p = s.pub, me = s.mySeat, gid = "net:" + s.code + ":" + p.gameNo;
   if (!isNet() || G.gid !== gid) {                             // just arrived (or Play again): no old reveal replayed
     gen++; stopLoop(); RUN = null; closeSheet();
@@ -726,7 +734,9 @@ document.addEventListener("click", (e) => {
   else if (a === "netcreate") netGo("create");
   else if (a === "netjoin") netGo("join");
   else if (a === "netleave") netLeave();
-  else if (a === "netstart") { if (NET.room) NET.room.start().then((r) => { if (!r.ok) toast(r.message); }); }
+  else if (a === "netstart") { if (!NET.snap || NET.snap.seats.filter((q) => q.kind === "human").length < 2) return;   // the friend left under the finger
+    if (NET.room) NET.room.start().then((r) => { if (!r.ok) toast(r.message); });
+  }
 });
 document.addEventListener("input", (e) => { const n = e.target.closest("[data-name]"); if (n) { settings.names[+n.dataset.name] = n.value.slice(0, 12); saveSettings(); } });
 document.addEventListener("change", (e) => { if (e.target.id === "setBuzz") { settings.buzz = e.target.checked; saveSettings(); if (settings.buzz) buzz(30); } });

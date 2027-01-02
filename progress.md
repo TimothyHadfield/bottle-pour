@@ -1,6 +1,7 @@
 # Bottle Pour: progress
 
 ## START HERE
+**2027-01-01, build 17, lost taps:** a tap on Start did nothing when news from the room redrew the lobby between press and release (the button that was pressed was gone, so the browser made no click). The lobby's redraw now waits until the finger is up (`afterTap` / `PRESS` in app.mjs; 3 s at most). Check: `node tests/start-tap.mjs --engine webkit|chromium` (no internet; `--ref <commit>` runs it on older code). Not changed: the buttons under the online table (`renderGame` at the end of `netSync`) are still redrawn by news.
 **Live now: build 16 (2027-01-01), the current shared kits** (online e980ca45, fx 1.0.4). Back, or switching to Together, calls off a join that is still waiting for the host, and leaving it says nothing. Checks: `manager-data/briefs/kit-rollout-2026-12-31.md`.
 **Build 9 (2026-12-30), a fix from a new-user test.** Older build notes follow.
 - **Back button** (`js/back.mjs`, the same file in all 8 mini games): the phone's Back closes what is open one layer at a time (rules, Odds, Settings) and asks "Quit this game?" / "Leave the room?" instead of leaving the site. `wireBack()` in app.mjs lists the layers: a new panel needs a line there. Together / Online on the home screen is a switch, not a layer.
