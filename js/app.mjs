@@ -7,7 +7,7 @@ import { STRENGTH } from "./strength-data.mjs";
 import { game as netGame, sealPour, openAction, persp, perspLast } from "./net.mjs";
 import { backButton, panels, askHTML } from "./back.mjs";
 
-const ONLINE_URL = "./online.js?v=e980ca45";   // node _online/tools/stamp.mjs
+const ONLINE_URL = "./online.js?v=8cf0e991";   // node _online/tools/stamp.mjs
 
 const FX = window.FX;
 const $ = (sel, root = document) => root.querySelector(sel);
